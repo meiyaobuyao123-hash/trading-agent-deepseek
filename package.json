@@ -1,0 +1,9 @@
+{
+  "name": "deepseek-harness-local",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal local DeepSeek Harness installation",
+  "dependencies": {
+    "@deepseek-ai/dsh": "0.2.2-rc.1"
+  }
+}
