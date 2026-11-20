@@ -2,3 +2,20 @@ node_modules/
 .npm-cache/
 .runtime/
 .dsh/
+workspace/
+.env
+.env.*
+!.env.example
+__pycache__/
+.venv/
+*.log
+.DS_Store
+
+# 独立 Mac 客户端的构建、下载及缓存
+desktop/.build/
+target/
+dist/
+out/
+desktop/src-tauri/gen/
+*.app/
+*.dmg

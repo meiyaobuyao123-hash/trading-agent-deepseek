@@ -1,3 +1,38 @@
+# DeepSeek Trading Agent
+
+基于 DeepSeek Harness 的交易 Agent Mac 客户端，与 Claude 客户端是两个独立产品。本仓库目前只实现原版 Harness 的独立桌面入口，尚无交易数据接口或交易功能。
+
+- 本产品私有仓库：https://github.com/meiyaobuyao123-hash/trading-agent-deepseek
+- 整体方案：https://github.com/meiyaobuyao123-hash/trading-agent
+- Claude 产品：https://github.com/meiyaobuyao123-hash/trading-agent-claude
+
+## 独立仓库目录与接手
+
+```text
+./
+├── harness.py                  # 既有本机部署的进程管理，保持原样
+├── package.json / package-lock.json
+├── desktop/                    # 独立 Tauri 2 Mac 客户端与构建脚本
+├── docs/                       # 本产品路线图、架构及历史决定
+├── AGENTS.md                   # AI 编程助手规则
+├── .dsh/ / .runtime/            # 本机数据、凭据和日志，不进入 Git
+└── workspace/                  # 既有部署本地工作区，不进入 Git
+```
+
+先读本文件 → `AGENTS.md` → `docs/roadmap.md` → `docs/decisions/`。在本目录运行 `python3 harness.py start/status/stop` 管理旧部署；在 `desktop/` 运行 `bash scripts/build-mac.sh` 构建独立 `.app` 与 `.dmg`，详细要求见 [桌面客户端说明](desktop/README.md)。独立 App 携带 Node，运行时不依赖宿主 Node。
+
+## 当前状态和限制
+
+旧部署与桌面 App 相互独立。桌面 App 使用原版界面、不包含品牌插件，数据位于 `~/Library/Application Support/com.wenruiwei.tradingagent.deepseek/`。旧部署仍依赖下文列出的外部品牌插件和工作区，未更改配置；不能在其他电脑 clone 后直接运行。
+
+App 约 839 MiB，尚待瘦身；仅 Apple 芯片，未做 Developer ID 签名和公证。交易市场、风格、频率以及与 Claude 客户端如何共用数据、执行、风控、回测等核心库尚未决定。
+
+2026-11-20 从整体仓库通过 `git subtree split` 保留本目录两次提交的历史；没有移动、删除原有文件或修改产品代码/功能配置。拆分前后的文件清单一致（新增 `.git` 元数据及允许的忽略规则和文档除外）。旧部署已完成 start/status/stop 回归并保持停止，桌面构建所需输入及资源路径检查通过，本轮未重新构建 DeepSeek App。
+
+---
+
+以下保留原部署说明。
+
 # DeepSeek Agent 部署说明
 
 框架为 **DeepSeek Harness（`@deepseek-ai/dsh@0.2.2-rc.1`，Cordis 插件架构）**。本目录保存既有的本地部署，尚未开发交易功能。`harness.py` 是 Python 进程管理脚本，实际服务由 Node.js 中的官方 Harness 包提供。
