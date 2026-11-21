@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import shutil
 import subprocess
 import tarfile
@@ -72,6 +73,7 @@ def prepare(env):
         if directory.name == 'runtime':
             arguments += ['--omit=dev']
         run([node, npm, *arguments, '--no-audit', '--no-fund'], env, directory)
+    run([node, ROOT / 'scripts/frontend.mjs'], env)
     run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'icon', ROOT / 'assets/icon.svg', '--output', BUILD / 'icons'], env)
     resources = BUILD / 'resources'
     harness = resources / 'harness'
@@ -84,6 +86,20 @@ def prepare(env):
     (resources / 'node/bin').mkdir(parents=True, exist_ok=True)
     shutil.copy2(node, resources / 'node/bin/node')
     shutil.copy2(unpacked / 'LICENSE', resources / 'node/LICENSE')
+    # 独立生产依赖树，不复制构建CLI或相邻源码。
+    trading_runtime=ROOT / 'trading-runtime'
+    run([node,npm,'ci' if (trading_runtime/'package-lock.json').exists() else 'install','--omit=dev','--no-audit','--no-fund'],env,trading_runtime)
+    trading=resources / 'trading'
+    if trading.exists(): shutil.rmtree(trading)
+    trading.mkdir()
+    shutil.copytree(trading_runtime/'node_modules',trading/'node_modules',symlinks=True)
+    shutil.copy2(trading_runtime/'package.json',trading/'package.json')
+    config=json.loads((ROOT/'src-tauri/tauri.conf.json').read_text())
+    helper_info=BUILD/'exchange-info.plist'
+    helper_info.write_bytes(plistlib.dumps({'CFBundleIdentifier':config['identifier'],'CFBundleName':config['productName']}))
+    helper_package=trading/'node_modules/@trading-agent/trading-core'
+    run(['/usr/bin/xcrun','swiftc','-O','-module-cache-path',BUILD/'clang',helper_package/'native/exchange-helper.swift','-o',helper_package/'dist/exchange-helper','-Xlinker','-sectcreate','-Xlinker','__TEXT','-Xlinker','__info_plist','-Xlinker',helper_info],env)
+
     # PTY 实际启动无副作用的 /usr/bin/true，验证原生模块和自带 Node 的 ABI 匹配。
     run([node, '--input-type=module', '-e', "import {createRequire} from 'node:module';const r=createRequire(import.meta.url);const p=r('node-pty').spawn('/usr/bin/true',[],{cwd:process.env.TMPDIR,env:{PATH:'/usr/bin:/bin'}});p.onExit(e=>process.exit(e.exitCode));"], env, harness)
     return node

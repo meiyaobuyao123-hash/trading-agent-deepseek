@@ -1,0 +1,12 @@
+{
+  "permission": [
+    {
+      "identifier": "allow-m1-test",
+      "commands": {
+        "allow": [
+          "test_agent_status"
+        ]
+      }
+    }
+  ]
+}

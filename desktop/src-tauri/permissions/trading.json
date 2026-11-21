@@ -1,0 +1,15 @@
+{
+  "permission": [
+    {
+      "identifier": "allow-trading",
+      "description": "仅本地shell可用的只读连接和视图命令",
+      "commands": {
+        "allow": [
+          "trading",
+          "agent_layout",
+          "open_guide"
+        ]
+      }
+    }
+  ]
+}

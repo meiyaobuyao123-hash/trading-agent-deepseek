@@ -1,0 +1,22 @@
+{
+  "app": {
+    "withGlobalTauri": true,
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "test-shell",
+          "local": true,
+          "webviews": [
+            "shell",
+            "automation"
+          ],
+          "permissions": [
+            "allow-trading",
+            "allow-m1-test",
+            "wdio:default"
+          ]
+        }
+      ]
+    }
+  }
+}
