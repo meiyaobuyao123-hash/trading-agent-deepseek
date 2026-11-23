@@ -1,5 +1,11 @@
 # 0.2.0：Mac客户端只读连接与资产
 
+## 官方联网与回环隔离（2026-11-23）
+
+桌面Harness保持官方deepseek-official搜索/http抓取默认开启；原版界面不变。Agent及其后代在系统层拒绝IPv4回环和全部IPv6出站，覆盖域名及映射回环，HTTP入站仍可用。用户已接受IPv6-only网站不可用；非回环IPv4内网仍有风险。修复前发行版默认可访问本机回环，详见[ADR0007](docs/decisions/0007-web-loopback-isolation.md)的配置、实测、费用与未来交易Key叠加风险。
+
+官方workspace-write/approval ask下，普通沙箱内Bash不逐条审批，ask用于升级申请。原版设置、新会话草稿、PTY、HTTP就绪、M1嵌入及退出清理通过；真实搜索/读网页与持久模型会话由用户带Key验收。助手未发模型请求或连接3080；既有本机部署未改。
+
 ## Harness 文件白名单（2026-11-23）
 
 桌面客户端现在对用户存储读取、所有文件写入采用逐项白名单：只允许自身数据目录中的 `harness/`、`agents/`、`config/`、`cache/`、`data/`、`state/`、`tmp/`、`workspace/`、`runtime/`、`logs/`，以及实际 App 内的 Node 文件和 Harness 资源（资源只读）。保留钥匙串服务、task port、Apple Events 和 `trading/` 的拒绝规则；不开放整个 App 数据目录或整个资源目录。仅额外允许 PTY 所需的 `/dev/null`、`/dev/ptmx`、`/dev/ttys*` 写入，系统运行时仍可读。

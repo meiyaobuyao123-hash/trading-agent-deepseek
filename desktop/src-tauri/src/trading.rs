@@ -104,6 +104,11 @@ pub fn profile(data: &Path, home: &Path, node: &Path, harness_resources: &Path) 
         format!("(deny mach-lookup (global-name-regex {names}))"),
         "(deny mach-priv-task-port)".to_owned(),
         "(deny appleevent-send)".to_owned(),
+        // Kernel destination check also covers DNS answers and child commands;
+        // inbound Harness/WebView traffic remains allowed.
+        // User-approved IPv6 outbound restriction also closes ::ffff:127.0.0.1;
+        // explicit address families avoid the generic ip/ip6 filter collision.
+        "(deny network-outbound (require-any (remote ip4 \"localhost:*\") (remote ip6 \"*:*\")))".to_owned(),
         // 系统运行时仍可读；用户存储默认拒绝，仅例外路径可读。
         format!("(deny file-read-data (require-all (require-any {user_roots}) (require-not {readable})))"),
         // 所有位置默认不可写；只开放应用内数据目录及PTY必要设备。
@@ -132,6 +137,9 @@ pub fn test_agent_status(webview:Webview)->Result<Value,String>{
     local(&webview)?; let app=webview.app_handle(); let state=app.state::<Arc<crate::DesktopState>>();
     let agent=app.get_webview("agent");
     Ok(serde_json::json!({"embedded":agent.is_some(),"ready":state.agent_ready.load(std::sync::atomic::Ordering::SeqCst),
+        "appPid":std::process::id(),"harnessPid":state.child.lock().unwrap().as_ref().map(Child::id),
+        "brokerPid":app.state::<Arc<Broker>>().child.lock().unwrap().as_ref().map(Child::id),
+        "port":state.port.load(std::sync::atomic::Ordering::SeqCst),
         "credentialAccessDenied":agent.as_ref().map(|a|local(a).is_err()).unwrap_or(false),
         "loopback":agent.as_ref().and_then(|a|a.url().ok()).map(|u|u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")).unwrap_or(false)}))
 }
@@ -148,7 +156,9 @@ mod profile_tests {
     fn preserves_process_and_keychain_denials() {
         let p = example();
         for rule in ["(deny mach-lookup", "security|secd|SecurityServer|taskgated", "(deny mach-priv-task-port)",
-            "(deny appleevent-send)", "(deny file-read-data (subpath \"/Users/example/Library/Keychains\"))"] {
+            "(deny appleevent-send)",
+            "(deny network-outbound (require-any (remote ip4 \"localhost:*\") (remote ip6 \"*:*\")))",
+            "(deny file-read-data (subpath \"/Users/example/Library/Keychains\"))"] {
             assert!(p.contains(rule), "missing denial: {rule}");
         }
     }
@@ -192,6 +202,22 @@ mod profile_tests {
             assert!(p.contains(&serde_json::to_string(&path.to_string_lossy()).unwrap()));
         }
         assert!(!p.contains("slash\nline"));
+    }
+    #[test]
+    #[ignore = "生成真实profile供合成网络测试使用；仅写本仓库.build"]
+    fn export_network_profile() {
+        use std::fs;
+        let desktop = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let root = desktop.join(".build/network-boundary");
+        let data = root.join("deepseek-data");
+        for name in HARNESS_DATA_DIRECTORIES { fs::create_dir_all(data.join(name)).unwrap(); }
+        let spec: Value = serde_json::from_str(&fs::read_to_string(desktop.join("runtime/node-version.json")).unwrap()).unwrap();
+        let node = desktop.join(format!(".build/node-v{}-darwin-arm64/bin/node", spec["version"].as_str().unwrap())).canonicalize().unwrap();
+        let resources = desktop.join("runtime").canonicalize().unwrap();
+        let home = PathBuf::from(std::env::var("HOME").unwrap());
+        let text = profile(&data, &home, &node, &resources);
+        fs::write(root.join("deepseek.sb"), &text).unwrap();
+        fs::write(root.join("fixture.json"), serde_json::to_vec_pretty(&serde_json::json!({"data":data,"node":node,"resources":resources})).unwrap()).unwrap();
     }
     #[test]
     #[ignore = "用户授权的合成金丝雀验收，单独运行；不读取任何已有文件或钥匙串项"]

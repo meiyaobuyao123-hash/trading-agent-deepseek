@@ -226,7 +226,16 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
 fn data_path(app:&tauri::AppHandle)->PathBuf {
     let path=app.path().app_data_dir().unwrap();
     #[cfg(feature="m1-test")]
-    { return path.join("m1-validation"); }
+    {
+        // Test-only override: never read, rename or reset existing app data.
+        if let Some(value)=std::env::args().find_map(|arg|arg.strip_prefix("--m1-test-data=").map(str::to_owned)) {
+            let base=path.canonicalize().expect("应用数据父目录不存在");
+            let requested=PathBuf::from(value).canonicalize().expect("先创建独立测试目录");
+            assert!(requested.parent()==Some(base.as_path()) && requested.file_name().unwrap().to_string_lossy().starts_with("web-regression-"),"测试数据必须是本App数据目录下独立web-regression子目录");
+            return requested;
+        }
+        return path.join("m1-validation");
+    }
     #[cfg(not(feature="m1-test"))]
     { if std::env::args().any(|a|a=="--diagnostic-no-key"){path.join("diagnostics")}else{path} }
 }

@@ -2,6 +2,16 @@
 
 更新日期：2026-11-23。
 
+## 官方联网保持默认与系统回环隔离（2026-11-23）
+
+- 已完成：仅Harness/后代profile增加显式ip4回环与全部ip6出站拒绝，保留文件白名单与所有既有拒绝；未改Harness包、desktop-entry或提供方。用户已接受IPv6-only网站不可用，非回环IPv4内网仍有残余风险。修复前发行版官方http默认可访问本机回环。
+- 新建无Key诊断dump确认前后配置相同：deepseek-official/http，preset search/fetch均开启，查询上限4、结果8，搜索60秒/抓取30秒。默认workspace-write/approval ask下普通Bash不逐命令审批，ask用于升级请求；没有改这些设置。
+- 最终验证：cargo 6通过/4默认忽略；profile导出、Node/node-pty分别单跑通过；两profile共12项网络探针通过；原M1串行回归1 spec/2测试通过，包含真实HTTP就绪、Harness嵌入、进程与端口清理。原版设置、新会话草稿入口和正常退出另行GUI核实通过，未发送消息，不声称持久模型会话通过。
+- 初次将测试数据放仓库内导致Node解析到旧部署祖先node_modules并被现有文件限制拒绝；改用全新App数据子目录后通过，不放宽白名单、不读改正式数据。测试专用m1-test-data参数仅m1-test构建生效。规则失败尝试、默认配置、审批依据与命令见[ADR0007](decisions/0007-web-loopback-isolation.md)。
+- 共享运行SHA仍锁定b668a43d38181d4d791d9c48292b912fedb88490，trading-core未改。未访问3080或既有本机服务、不读填Key、不发模型/私有交易请求、不删用户数据。真实搜索/网页、持久模型会话、完整GUI写入审计留待用户验收。
+
+- 最终生产App（无m1-test）及DMG已用缓存离线重建并校验，逻辑文件大小918.40/581.91 MiB；未在正式数据上启动新发行App。
+
 ## Agent 交易 Key审核修订与分阶段实施（2026-11-23，仅文档）
 
 本产品进入C阶段；A/B期间保留现有代码/功能配置。白名单收紧历史结果见下节，不等同C已完成。
