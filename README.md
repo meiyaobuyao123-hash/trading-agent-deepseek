@@ -1,5 +1,11 @@
 # 0.2.0：Mac客户端只读连接与资产
 
+## Harness 文件白名单（2026-11-23）
+
+桌面客户端现在对用户存储读取、所有文件写入采用逐项白名单：只允许自身数据目录中的 `harness/`、`agents/`、`config/`、`cache/`、`data/`、`state/`、`tmp/`、`workspace/`、`runtime/`、`logs/`，以及实际 App 内的 Node 文件和 Harness 资源（资源只读）。保留钥匙串服务、task port、Apple Events 和 `trading/` 的拒绝规则；不开放整个 App 数据目录或整个资源目录。仅额外允许 PTY 所需的 `/dev/null`、`/dev/ptmx`、`/dev/ttys*` 写入，系统运行时仍可读。
+
+原版设置、HTTP 就绪、真实终端与 M1 嵌入回归通过，14 个合成文件访问场景通过；未发送模型请求，持久会话创建未验收。宿主 `.zshrc` 和 shell 历史被拒，终端可能显示历史锁警告；不自动开放外部工作区。完整清单、用途、命令、失败尝试与未测范围见 [ADR 0005](docs/decisions/0005-harness-filesystem-allowlist.md)。旧本机部署不受此次桌面启动器修改影响。
+
 
 ## 只读交易所功能（M1）
 

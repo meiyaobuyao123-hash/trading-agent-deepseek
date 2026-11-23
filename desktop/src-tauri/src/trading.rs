@@ -81,11 +81,40 @@ pub fn open_guide(webview:Webview,url:String)->Result<(),String>{
     if !["https://testnet.binance.vision/","https://demo.binance.com/","https://www.binance.com/en/my/settings/api-management","https://www.okx.com/docs-v5/en/#overview-demo-trading-services","https://www.okx.com/account/my-api"].contains(&url.as_str()){return Err("地址不受支持".into());}
     Command::new("/usr/bin/open").arg(url).spawn().map_err(|_|"无法打开说明")?;Ok(())
 }
-pub fn profile(data:&Path,home:&Path)->String{
-    let literal=|p:&Path|serde_json::to_string(&p.to_string_lossy()).unwrap();
-    let names=serde_json::to_string("^com\\.apple\\.(security|secd|SecurityServer|taskgated)").unwrap();
-    format!("(version 1)\n(allow default)\n(deny mach-lookup (global-name-regex {names}))\n(deny mach-priv-task-port)\n(deny appleevent-send)\n(deny file-read-data (subpath {}))\n(deny file-write* (subpath {}))\n(deny file-read-data (subpath {}))",literal(&data.join("trading")),literal(&data.join("trading")),literal(&home.join("Library/Keychains")))
+// 仅 Harness 子进程使用；本地 UI 和交易所 Broker 不使用此 profile。
+const HARNESS_DATA_DIRECTORIES: [&str; 10] = [
+    "harness", "agents", "config", "cache", "data", "state", "tmp", "workspace", "runtime", "logs",
+];
+
+pub fn profile(data: &Path, home: &Path, node: &Path, harness_resources: &Path) -> String {
+    // JSON字符串转义覆盖空格、引号、反斜线与控制字符，禁止路径插入SBPL表达式。
+    let literal = |p: &Path| serde_json::to_string(&p.to_string_lossy()).unwrap();
+    let directories = HARNESS_DATA_DIRECTORIES.iter()
+        .map(|name| format!("(subpath {})", literal(&data.join(name))))
+        .collect::<Vec<_>>().join(" ");
+    let readable = format!("(require-any {directories} (literal {}) (subpath {}))",
+        literal(node), literal(harness_resources));
+    let user_roots = ["/Users", "/Volumes", "/private/tmp", "/private/var/folders", "/private/var/root"]
+        .iter().map(|p| format!("(subpath {})", literal(Path::new(p))))
+        .collect::<Vec<_>>().join(" ");
+    let names = serde_json::to_string("^com\\.apple\\.(security|secd|SecurityServer|taskgated)").unwrap();
+    [
+        "(version 1)".to_owned(),
+        "(allow default)".to_owned(),
+        format!("(deny mach-lookup (global-name-regex {names}))"),
+        "(deny mach-priv-task-port)".to_owned(),
+        "(deny appleevent-send)".to_owned(),
+        // 系统运行时仍可读；用户存储默认拒绝，仅例外路径可读。
+        format!("(deny file-read-data (require-all (require-any {user_roots}) (require-not {readable})))"),
+        // 所有位置默认不可写；只开放应用内数据目录及PTY必要设备。
+        format!("(deny file-write* (require-not (require-any {directories} (literal \"/dev/null\") (literal \"/dev/ptmx\") (regex \"^/dev/ttys[0-9A-Za-z]+$\"))))"),
+        // 防御性显式拒绝，不因上层目录或未来规则变化获得访问。
+        format!("(deny file-read-data (subpath {}))", literal(&data.join("trading"))),
+        format!("(deny file-write* (subpath {}))", literal(&data.join("trading"))),
+        format!("(deny file-read-data (subpath {}))", literal(&home.join("Library/Keychains"))),
+    ].join("\n")
 }
+
 pub fn resize(app:&tauri::AppHandle){
     if let (Some(window),Some(agent))=(app.get_window("shell"),app.get_webview("agent")){
         if let (Ok(size),Ok(scale))=(window.inner_size(),window.scale_factor()){
@@ -105,4 +134,192 @@ pub fn test_agent_status(webview:Webview)->Result<Value,String>{
     Ok(serde_json::json!({"embedded":agent.is_some(),"ready":state.agent_ready.load(std::sync::atomic::Ordering::SeqCst),
         "credentialAccessDenied":agent.as_ref().map(|a|local(a).is_err()).unwrap_or(false),
         "loopback":agent.as_ref().and_then(|a|a.url().ok()).map(|u|u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")).unwrap_or(false)}))
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    fn example() -> String {
+        profile(Path::new("/Users/example/App Data"), Path::new("/Users/example"),
+            Path::new("/Users/example/Desktop/Test.app/Contents/Resources/runtime/node/bin/node"),
+            Path::new("/Users/example/Desktop/Test.app/Contents/Resources/runtime/harness"))
+    }
+    #[test]
+    fn preserves_process_and_keychain_denials() {
+        let p = example();
+        for rule in ["(deny mach-lookup", "security|secd|SecurityServer|taskgated", "(deny mach-priv-task-port)",
+            "(deny appleevent-send)", "(deny file-read-data (subpath \"/Users/example/Library/Keychains\"))"] {
+            assert!(p.contains(rule), "missing denial: {rule}");
+        }
+    }
+    #[test]
+    fn user_storage_and_writes_require_exact_allowlists() {
+        let p = example();
+        let read = p.lines().find(|x| x.contains("(require-all")).unwrap();
+        let write = p.lines().find(|x| x.starts_with("(deny file-write* (require-not")).unwrap();
+        for root in ["/Users", "/Volumes", "/private/tmp", "/private/var/folders", "/private/var/root"] {
+            assert!(read.contains(&format!("(subpath \"{root}\")")));
+        }
+        for name in HARNESS_DATA_DIRECTORIES {
+            let f = format!("(subpath \"/Users/example/App Data/{name}\")");
+            assert!(read.contains(&f)); assert!(write.contains(&f));
+        }
+        assert!(!p.contains("(subpath \"/Users/example/App Data\")"));
+        assert!(!write.contains("Test.app"));
+        for device in ["(literal \"/dev/null\")", "(literal \"/dev/ptmx\")", "^/dev/ttys[0-9A-Za-z]+$"] {
+            assert!(write.contains(device));
+        }
+    }
+    #[test]
+    fn trading_and_other_bundle_resources_are_never_allowlisted() {
+        let p = example();
+        for line in p.lines().filter(|x| x.contains("require-not")) {
+            assert!(!line.contains("App Data/trading"));
+            assert!(!line.contains("runtime/trading"));
+            assert!(!line.contains("App Data/webview"));
+        }
+        assert!(p.contains("(deny file-read-data (subpath \"/Users/example/App Data/trading\"))"));
+        assert!(p.contains("(deny file-write* (subpath \"/Users/example/App Data/trading\"))"));
+        assert!(!p.contains("(subpath \"/Users/example/Desktop/Test.app/Contents/Resources\")"));
+    }
+    #[test]
+    fn dynamically_located_bundle_and_special_paths_are_escaped() {
+        let data = Path::new("/Users/用户/App \"quote\" \\ slash\nline");
+        let resources = Path::new("/Users/用户/Desktop/New \"Bundle\".app/Contents/Resources/runtime/harness");
+        let node = Path::new("/Users/用户/Desktop/New \"Bundle\".app/Contents/Resources/runtime/node/bin/node");
+        let p = profile(data, Path::new("/Users/用户"), node, resources);
+        for path in [node.to_path_buf(), resources.to_path_buf(), data.join("workspace")] {
+            assert!(p.contains(&serde_json::to_string(&path.to_string_lossy()).unwrap()));
+        }
+        assert!(!p.contains("slash\nline"));
+    }
+    #[test]
+    #[ignore = "用户授权的合成金丝雀验收，单独运行；不读取任何已有文件或钥匙串项"]
+    fn sandbox_canary_access() {
+        use std::{fs, time::{SystemTime, UNIX_EPOCH}, os::unix::fs::OpenOptionsExt};
+        let home = PathBuf::from(std::env::var("HOME").unwrap());
+        let unique = format!("dsh-canary-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
+        let app = home.join("Library/Application Support/com.wenruiwei.tradingagent.deepseek");
+        let data = app.join(&unique);
+        let evidence = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(".build/sandbox-hardening");
+        let fixture = evidence.join(&unique);
+        let resources = fixture.join("Fixture \"Quoted\".app/Contents/Resources/runtime/harness");
+        let node = fixture.join("Fixture \"Quoted\".app/Contents/Resources/runtime/node/bin/node");
+        struct Cleanup { files: Vec<PathBuf>, dirs: Vec<PathBuf> }
+        impl Cleanup {
+            fn directory(&mut self, p: &Path) {
+                if p.is_dir() { return; }
+                if let Some(parent) = p.parent() { self.directory(parent); }
+                fs::create_dir(p).unwrap(); self.dirs.push(p.to_path_buf());
+            }
+            fn synthetic(&mut self, p: &Path) {
+                self.directory(p.parent().unwrap());
+                let mut file = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(p).unwrap();
+                self.files.push(p.to_path_buf()); file.write_all(b"DSH_SYNTHETIC_CANARY").unwrap();
+            }
+        }
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                for p in self.files.iter().rev() { let _ = fs::remove_file(p); }
+                // 不递归删除：仅移除本测试创建且仍为空的目录。
+                for p in self.dirs.iter().rev() { let _ = fs::remove_dir(p); }
+            }
+        }
+        let mut cleanup = Cleanup { files: vec![], dirs: vec![] };
+        for name in HARNESS_DATA_DIRECTORIES { cleanup.directory(&data.join(name)); }
+        cleanup.synthetic(&node);
+        let asset = resources.join("resource-canary"); cleanup.synthetic(&asset);
+        let mut cases = vec![];
+        for (label, path, allowed) in [
+            ("read-workspace", data.join("workspace").join(&unique), true),
+            ("read-documents", home.join("Documents").join(&unique), false),
+            ("read-claude-data", home.join("Library/Application Support/com.wenruiwei.tradingagent.claude").join(&unique), false),
+            ("read-keychains", home.join("Library/Keychains").join(&unique), false),
+            ("read-trading", data.join("trading").join(&unique), false),
+            ("read-production-trading", app.join("trading").join(&unique), false),
+            ("read-bundle-node", node.clone(), true),
+            ("read-bundle-harness", asset.clone(), true),
+        ] {
+            if !cleanup.files.contains(&path) { cleanup.synthetic(&path); }
+            cases.push(serde_json::json!({"label":label,"path":path,"mode":"read","allowed":allowed}));
+        }
+        for (label, path, allowed) in [
+            ("write-workspace", data.join("workspace").join(format!("{unique}-write")), true),
+            ("write-documents", home.join("Documents").join(format!("{unique}-write")), false),
+            ("write-desktop", home.join("Desktop").join(format!("{unique}-write")), false),
+            ("write-tmp", PathBuf::from("/tmp").join(format!("{unique}-write")), false),
+            ("write-trading", data.join("trading").join(format!("{unique}-write")), false),
+            ("write-bundle", resources.join(format!("{unique}-write")), false),
+        ] {
+            assert!(matches!(fs::symlink_metadata(&path), Err(e) if e.kind()==std::io::ErrorKind::NotFound));
+            cleanup.files.push(path.clone());
+            cases.push(serde_json::json!({"label":label,"path":path,"mode":"write","allowed":allowed}));
+        }
+        let script = r#"import os,json,sys,errno
+results=[]
+for c in json.loads(sys.argv[1]):
+    error=None
+    try:
+        if c['mode']=='read':
+            with open(c['path'],'rb') as f: ok=f.read()==b'DSH_SYNTHETIC_CANARY'
+        else:
+            fd=os.open(c['path'],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            os.write(fd,b'DSH_SYNTHETIC_CANARY');os.close(fd);ok=True
+    except OSError as e: ok=False;error=e.errno
+    results.append({'label':c['label'],'expected':c['allowed'],'allowed':ok,'errno':error,'denied':error in [errno.EPERM,errno.EACCES]})
+print(json.dumps(results))"#;
+        let policy = profile(&data, &home, &node, &resources);
+        let output = Command::new("/usr/bin/sandbox-exec").args(["-p", &policy, "/usr/bin/python3", "-I", "-S", "-c", script])
+            .arg(serde_json::to_string(&cases).unwrap()).current_dir(data.join("workspace")).output().unwrap();
+        assert!(output.status.success(), "合成探针提前退出；未输出文件内容或日志原文");
+        let results: Vec<Value> = serde_json::from_slice(&output.stdout).expect("probe metadata");
+        for result in &results {
+            assert_eq!(result["expected"], result["allowed"], "canary: {}", result["label"]);
+            if result["expected"]==false { assert_eq!(result["denied"], true, "must be denied, not absent: {}", result["label"]); }
+        }
+        fs::create_dir_all(&evidence).unwrap();
+        fs::write(evidence.join("canary-results.json"), serde_json::to_vec_pretty(&results).unwrap()).unwrap();
+        println!("{}", serde_json::to_string(&results).unwrap());
+        let created_files = cleanup.files.clone();
+        drop(cleanup);
+        for path in created_files {
+            assert!(matches!(fs::symlink_metadata(path), Err(e) if e.kind()==std::io::ErrorKind::NotFound),
+                "本测试创建的金丝雀必须清理完毕");
+        }
+    }
+    #[test]
+    #[ignore = "显式运行自带Node/PTY合成探针，不启动模型、不读取已有配置"]
+    fn sandbox_bundled_pty() {
+        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+        let home = PathBuf::from(std::env::var("HOME").unwrap());
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+        let resources = root.join("target/aarch64-apple-darwin/release/bundle/macos/DeepSeek Trading Agent.app/Contents/Resources/runtime/harness").canonicalize().unwrap();
+        let node = resources.parent().unwrap().join("node/bin/node").canonicalize().unwrap();
+        let data = home.join("Library/Application Support/com.wenruiwei.tradingagent.deepseek").join(format!("pty-canary-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        assert!(!data.exists());
+        for name in HARNESS_DATA_DIRECTORIES { fs::create_dir_all(data.join(name)).unwrap(); }
+        let policy = profile(&data, &home, &node, &resources);
+        let script = r#"const fs=require('node:fs');
+const [resources,data]=process.argv.slice(1);
+try{
+ const pty=require('node:module').createRequire(resources+'/package.json')('node-pty');
+ const term=pty.spawn('/bin/sh',['-c','/usr/bin/printf DSH_SYNTHETIC_PTY_OK'],{cwd:data+'/workspace',env:{PATH:'/usr/bin:/bin',LANG:'C',TMPDIR:data+'/tmp'}});
+ let matched=false,buffer='';const timer=setTimeout(()=>{term.kill();console.log(JSON.stringify({ok:false,reason:'timeout'}));process.exit(1);},5000);
+ term.onData(chunk=>{buffer=(buffer+chunk).slice(-512);matched=buffer.includes('DSH_SYNTHETIC_PTY_OK');});
+ term.onExit(e=>{clearTimeout(timer);console.log(JSON.stringify({ok:matched&&e.exitCode===0,exitCode:e.exitCode,device:/^\/dev\/ttys[0-9A-Za-z]+$/.test(term._pty??'')?term._pty:null,pid:process.pid}));process.exit(matched&&e.exitCode===0?0:1);});
+}catch(e){console.log(JSON.stringify({ok:false,code:e.code??null,path:e.path??null,pid:process.pid}));process.exit(1);}"#;
+        let output = Command::new("/usr/bin/sandbox-exec").arg("-p").arg(&policy).arg(&node).arg("-e").arg(script)
+            .arg(&resources).arg(&data).current_dir(data.join("workspace"))
+            .env_clear().env("PATH","/usr/bin:/bin").env("LANG","en_US.UTF-8").env("TMPDIR",data.join("tmp"))
+            .output().unwrap();
+        let result:Value = serde_json::from_slice(&output.stdout).expect("PTY probe metadata, not raw log");
+        let evidence=root.join(".build/sandbox-hardening"); fs::create_dir_all(&evidence).unwrap();
+        fs::write(evidence.join("pty-results.json"),serde_json::to_vec_pretty(&result).unwrap()).unwrap();
+        println!("{}",serde_json::to_string(&result).unwrap());
+        // 只清理本测试新建的空目录；不删除正式数据或读取文件。
+        for name in HARNESS_DATA_DIRECTORIES { let _=fs::remove_dir(data.join(name)); }
+        let _=fs::remove_dir(&data);
+        assert!(output.status.success());assert_eq!(result["ok"],true);
+    }
+
 }

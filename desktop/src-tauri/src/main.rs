@@ -156,12 +156,13 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     let descriptor_path = data.join("runtime").join(format!("launch-{launch_id}.json"));
     let workspace = data.join("workspace");
     let node = resources.join("runtime/node/bin/node").canonicalize().map_err(|e| format!("找不到自带 Node：{e}"))?;
-    let entry = resources.join("runtime/harness/desktop-entry.mjs");
+    let harness_resources = resources.join("runtime/harness").canonicalize().map_err(|e| format!("找不到 Harness 资源：{e}"))?;
+    let entry = harness_resources.join("desktop-entry.mjs");
     let log = OpenOptions::new().create_new(true).write(true).mode(0o600)
         .open(&log_path).map_err(|e| e.to_string())?;
     let stderr = log.try_clone().map_err(|e| e.to_string())?;
     let mut command = Command::new("/usr/bin/sandbox-exec");
-    command.arg("-p").arg(trading::profile(&data,&app.path().home_dir().map_err(|_|"找不到用户目录")?)).arg(&node).arg(entry).current_dir(&workspace).env_clear().env("LANG", "en_US.UTF-8")
+    command.arg("-p").arg(trading::profile(&data, &app.path().home_dir().map_err(|_|"找不到用户目录")?, &node, &harness_resources)).arg(&node).arg(entry).current_dir(&workspace).env_clear().env("LANG", "en_US.UTF-8")
         .env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", node.parent().unwrap().display()))
         .env("DSH_DESKTOP_DESCRIPTOR", &descriptor_path).env("DSH_DESKTOP_LAUNCH_ID", &launch_id)
         .stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(stderr)).process_group(0);
@@ -314,7 +315,7 @@ mod tests {
         let account=std::env::var("M1_KEYCHAIN_ACCOUNT").expect("missing synthetic account");
         let home=PathBuf::from(std::env::var("HOME").unwrap());
         let data=home.join("Library/Application Support/com.wenruiwei.tradingagent.deepseek/m1-validation");
-        let output=Command::new("/usr/bin/sandbox-exec").arg("-p").arg(trading::profile(&data,&home)).arg(probe).arg("read").arg(account).output().unwrap();
+        let output=Command::new("/usr/bin/sandbox-exec").arg("-p").arg(trading::profile(&data, &home, Path::new(&probe), Path::new(&probe).parent().unwrap())).arg(probe).arg("read").arg(account).output().unwrap();
         assert!(output.status.success(),"sandbox probe failed");
         let result:serde_json::Value=serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(result["ok"],false,"Harness must not access synthetic Keychain item");
