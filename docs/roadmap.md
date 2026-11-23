@@ -2,6 +2,14 @@
 
 更新日期：2026-11-23。
 
+## Agent 实盘自动交易规则（2026-11-23，仅文档）
+
+- 用户已批准 DeepSeek/Claude 运行时 Agent 持专用币安实盘交易 Key 全自动下单，无需逐笔确认、不再强制默认测试网；继续禁提现与开发助手读取真实凭据。原只读连接/Broker 与文件白名单保持，尚未实现自动交易。
+- AGENTS 已与四仓同步；实施方案在 trading-core 的 ADR 0006、业务第 11 节和技术第 13 节，包括逐项未来文件与完整接口清单。旧路线图的人工确认/默认模拟盘要求不再约束新币安自动路径。
+- 计划新建独立 `.agent-trading` Keychain service，由 `main.rs` 启动时注入三变量；Harness 会清理 KEY/SECRET，需产品 Cordis 子进程提供方在 `spec.env` 显式传递。原版 Skill 的提现/划转/通用 request/profile 文件功能须删减后离线打包；不修改 Harness 包源码或旧部署。
+- App 内限额不能强制约束直持 Key 的 Agent；任意命令可读 Key，存在提示注入、审计不完整和撤权延迟。暂停/停用须回收全部后代，以无 Key 环境重启，用户还需去交易所撤销 Key。
+- 本轮未改代码、构建或依赖 SHA；未读取凭据、执行 Skill/交易请求或删除数据。下一步为后续实现及合成环境/生命周期/原功能回归，不以此前白名单测试代替新功能验收。
+
 ## Harness 白名单安全收紧（2026-11-23）
 
 - 已完成：仅桌面 Harness 子进程由黑名单改为用户存储读白名单与全局写白名单；动态解析 bundle Node/Harness 路径，保留钥匙串服务、task port、Apple Events 和 trading 显式拒绝；不改旧部署或 Harness 包。
