@@ -2,6 +2,13 @@
 
 更新日期：2026-12-07。
 
+## 跨session持久化审查（2026-12-07，仅第1/2项）
+
+- 用户中途明确取消关闭插件/只读改造及A/B测试，后续“继续”仅继续审查。插件、profile补丁、harness.py、依赖和工作区0755权限均未变，未调用模型。临时停止/审查后已恢复原Web运行，HTTP健康，未恢复整份数据覆盖当前状态。
+- 实际rc.5官方运行inventory确认：SQLite全文索引openAt=never/path=:memory:，四个preset无session-query工具；存在工作区登记、按session分开的投影缓存、附件、图片上传映射、设置/凭据、临时输出、宿主日志和备份等共享持久化，不能等同自动用户画像。
+- standard/ptc/cordis会读共享AGENTS/CLAUDE与Skill；session-reference显式引用、subagent_fork继承父上下文，文件/Shell仍可主动读可访问旧数据。未发现官方启用项自动把所有历史摘要加入全新会话；外部deepbyte-brand源码未直接审，不能替全部插件保证无记忆。
+- 完整路径/写入模块/生效状态/源码证据/边界见[审查报告](audits/2026-12-07-session-persistence.md)。没有A/B通过结论，没有删除用户数据、读取密钥/旧会话正文或改其他产品。
+
 ## 本机 Web 升级 rc.5（2026-12-07）
 
 - 用户已明确选择 A，仅把根 npm 部署从0.2.2-rc.1升级到精确0.2.2-rc.5；它仍是预发布，不是正式稳定版。本机Node24.12.0保留，Mac App/desktop全部不变，Claude/trading-core及共享SHA不变。
