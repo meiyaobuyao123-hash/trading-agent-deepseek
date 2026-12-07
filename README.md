@@ -1,5 +1,13 @@
 # 0.2.0：Mac客户端只读连接与资产
 
+## 本机 Web 部署升级（2026-12-07）
+
+经用户选择 A，本目录 npm 部署已从 `@deepseek-ai/dsh@0.2.2-rc.1` 升至精确锁定的 `0.2.2-rc.5`（仍为预发布），本机 Node 保持 `v24.12.0`。在本目录运行 `python3 harness.py start/status/stop`；Web 仅监听 `127.0.0.1:3080`，升级验证后保持运行。完整认证链接仅由使用者自行在本机查看，不写入文档。
+
+这次只升级本机 Web：`desktop/` 的 Mac App、内置 Node 和 Harness `0.2.2-rc.1` 均不变。完整 `.dsh`、项目内 workspace、`.runtime/agents` 与部署锁文件已备份到 `.runtime/backups/dsh-2026-12-07-041308/`（不进 Git，不跟随外部链接）。8 个原有会话文件及凭据文件元数据保留，未查看凭据内容或发送模型请求；官方启动流程会重写生成用的 `profiles/web/cordis.yml` 空根配置，其余48个原有数据文件元数据未变。
+
+Computer Use 官方组件已安装但未启用。插件页 GUI 验收未完成：浏览器拒绝本地文件登录入口，普通 HTTP 入口仍要求认证，没有绕过限制或变更访问控制。使用者可自行在本机运行 `python3 harness.py status`，打开输出的完整链接，在“插件 → 更多 → 实验性 → Computer use”检查入口。rc.5 的电脑操作用于 PTC 会话，启用还需手动授予 `DSH Computer Use.app` 辅助功能、屏幕录制及目标应用访问许可；本次不申请这些权限。过程、备份与未测项见 [ADR0008](docs/decisions/0008-local-web-harness-rc5-upgrade.md)。
+
 ## 官方联网与回环隔离（2026-11-23）
 
 桌面Harness保持官方deepseek-official搜索/http抓取默认开启；原版界面不变。Agent及其后代在系统层拒绝IPv4回环和全部IPv6出站，覆盖域名及映射回环，HTTP入站仍可用。用户已接受IPv6-only网站不可用；非回环IPv4内网仍有风险。修复前发行版默认可访问本机回环，详见[ADR0007](docs/decisions/0007-web-loopback-isolation.md)的配置、实测、费用与未来交易Key叠加风险。
@@ -66,7 +74,7 @@ App 约 839 MiB，尚待瘦身；仅 Apple 芯片，未做 Developer ID 签名�
 
 # DeepSeek Agent 部署说明
 
-框架为 **DeepSeek Harness（`@deepseek-ai/dsh@0.2.2-rc.1`，Cordis 插件架构）**。本目录保存既有的本地部署，尚未开发交易功能。`harness.py` 是 Python 进程管理脚本，实际服务由 Node.js 中的官方 Harness 包提供。
+框架为 **DeepSeek Harness（本机 Web：`@deepseek-ai/dsh@0.2.2-rc.5`，Cordis 插件架构）**。本目录保存既有的本地部署，尚未开发交易功能。`harness.py` 是 Python 进程管理脚本，实际服务由 Node.js 中的官方 Harness 包提供。
 
 ## 管理命令
 
