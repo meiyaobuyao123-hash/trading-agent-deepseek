@@ -1,6 +1,14 @@
 # DeepSeek 产品路线图
 
-更新日期：2026-12-07。
+更新日期：2026-12-08。
+
+## Mac 客户端空白页修复（2026-12-08）
+
+- 原窗口是11月23日更新前的旧进程；重启仍失败后，在全新无Key目录复现：官方依赖扫描发现父目录根部署的libreoffice-kit-wasm，文件白名单拒绝其manifest读取。仅在桌面profile增加白名单外node_modules的file-test-existence拒绝，避免跨安装发现；未放宽任何文件/网络权限，未改Harness源码/配置/版本、HOME、旧Web部署或共享SHA。见[ADR0009](decisions/0009-bundled-dependency-discovery.md)。
+- Rust默认6通过/5显式忽略；新增合成依赖发现测试、profile导出及Node/PTY单独通过。两产品12项网络探针全通过（仅自建服务与example.com），回环/映射回环/IPv6仍被拒，IPv4公网正常。
+- 生产App已重建，原版页面、通用设置（显示rc.1）及新会话草稿入口实际可见；未发送消息。正常退出后包内进程全部消失、本次端口释放。DMG重生成与hdiutil verify通过，DMG588.18 MiB（Tauri报告App921.13 MiB）。
+- M1自动化首跑漏用既有tauri.test.conf.json，automation能力被正确拒绝，2项失败；补齐测试配置后串行重测1 spec/2测试通过，Harness就绪/嵌入及App/Harness/Broker退出、端口释放通过。正式App不包含测试配置或m1-test，测试后已恢复前端生产模式。既有全套跨目录金丝雀和合成Keychain测试本轮未重跑，不读取真实钥匙串。
+- 没有读取正式日志、Key/凭据值或历史会话文件，没删除或重置正式/旧诊断数据，没发模型/私有接口请求。最初合成启动探针路径替换不完整导致uv_cwd拒绝，修正后才复现真实故障；初步HTTP探针未保持认证Cookie收到401，不计就绪通过；以生产App真实页面验证为准。Key有效性、持久模型会话和真实联网由用户自行验收。
 
 ## 跨session持久化审查（2026-12-07，仅第1/2项）
 

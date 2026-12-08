@@ -111,6 +111,11 @@ pub fn profile(data: &Path, home: &Path, node: &Path, harness_resources: &Path) 
         "(deny network-outbound (require-any (remote ip4 \"localhost:*\") (remote ip6 \"*:*\")))".to_owned(),
         // 系统运行时仍可读；用户存储默认拒绝，仅例外路径可读。
         format!("(deny file-read-data (require-all (require-any {user_roots}) (require-not {readable})))"),
+        // The official resolver uses existsSync while walking ancestor node_modules.
+        // Denying data alone still exposes optional packages from a neighbouring
+        // installation, then fails when their manifests are opened. Hide those
+        // candidates as well; never broaden the data/resource allowlist.
+        format!("(deny file-test-existence (require-all (regex #\"/node_modules(/|$)\") (require-not {readable})))"),
         // 所有位置默认不可写；只开放应用内数据目录及PTY必要设备。
         format!("(deny file-write* (require-not (require-any {directories} (literal \"/dev/null\") (literal \"/dev/ptmx\") (regex \"^/dev/ttys[0-9A-Za-z]+$\"))))"),
         // 防御性显式拒绝，不因上层目录或未来规则变化获得访问。
@@ -176,6 +181,10 @@ mod profile_tests {
         }
         assert!(!p.contains("(subpath \"/Users/example/App Data\")"));
         assert!(!write.contains("Test.app"));
+        let discovery = p.lines().find(|x| x.starts_with("(deny file-test-existence")).unwrap();
+        assert!(discovery.contains("/node_modules(/|$)"));
+        assert!(discovery.contains("(require-not (require-any"));
+        assert!(discovery.contains("Test.app/Contents/Resources/runtime/harness"));
         for device in ["(literal \"/dev/null\")", "(literal \"/dev/ptmx\")", "^/dev/ttys[0-9A-Za-z]+$"] {
             assert!(write.contains(device));
         }
@@ -203,6 +212,33 @@ mod profile_tests {
         }
         assert!(!p.contains("slash\nline"));
     }
+    #[test]
+    #[ignore = "显式运行系统依赖发现隔离探针；只读取本测试创建的合成包"]
+    fn sandbox_hides_external_optional_dependencies() {
+        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let fixture = root.join(".build").join(format!("dependency-canary-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let data = fixture.join("data");
+        let resources = fixture.join("Fixture.app/Contents/Resources/runtime/harness");
+        let inside = resources.join("node_modules/synthetic/package.json");
+        let outside = fixture.join("node_modules/synthetic/package.json");
+        for file in [&inside, &outside] { fs::create_dir_all(file.parent().unwrap()).unwrap(); fs::write(file, b"SYNTHETIC_PACKAGE").unwrap(); }
+        fs::create_dir_all(data.join("workspace")).unwrap();
+        let node = root.join(".build/node-v24.12.0-darwin-arm64/bin/node").canonicalize().unwrap();
+        let home = PathBuf::from(std::env::var("HOME").unwrap());
+        let script = r#"const fs=require('node:fs');const [inside,outside]=process.argv.slice(1);
+let blocked=false;try{fs.readFileSync(outside)}catch(e){blocked=e.code==='EPERM'||e.code==='EACCES'}
+console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:fs.readFileSync(inside,'utf8')==='SYNTHETIC_PACKAGE',outsideVisible:fs.existsSync(outside),outsideReadDenied:blocked}));"#;
+        let output = Command::new("/usr/bin/sandbox-exec").arg("-p").arg(profile(&data, &home, &node, &resources))
+            .arg(node).args(["-e", script]).arg(&inside).arg(&outside).current_dir(data.join("workspace"))
+            .env_clear().env("PATH", "/usr/bin:/bin").output().unwrap();
+        assert!(output.status.success(), "合成依赖探针应正常退出");
+        let result:Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result, serde_json::json!({"insideVisible":true,"insideReadable":true,"outsideVisible":false,"outsideReadDenied":true}));
+        // 只删除本测试新建的合成夹具；从未打开正式数据。
+        fs::remove_dir_all(&fixture).unwrap();
+    }
+
     #[test]
     #[ignore = "生成真实profile供合成网络测试使用；仅写本仓库.build"]
     fn export_network_profile() {

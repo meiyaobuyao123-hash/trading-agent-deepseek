@@ -111,3 +111,21 @@ App可执行文件支持 `--diagnostic-no-key`，使用本App数据目录内独�
 ## M1验收记录
 
 共享层运行版本锁定b668a43，两个产品独立凭据。核心33项测试行覆盖率98.77%、两端扩展UI/错误/离线/退出与公开契约通过。完整证据、12张截图、人工清单和GUI全量写入审计限制见trading-core/docs/test-report-m1.md，不声称已经执行真实Key或模型请求。
+
+## 2026-12-08 启动修复与更新检查
+
+正常退出旧实例后再替换/打开新包；单实例机制不会热更新已经运行的工具或网页。App 放在带有另一套 node_modules 的源码目录中时，现通过 `file-test-existence` 隐藏白名单外依赖，避免官方可选依赖扫描借用父目录。原有文件、网络与钥匙串隔离不放宽，内置 Harness 仍为 0.2.2-rc.1，见[ADR0009](../docs/decisions/0009-bundled-dependency-discovery.md)。
+
+无 Key 回归的准备命令（在 desktop/ 下，用现有锁文件与缓存，不重装依赖）：
+
+```sh
+node scripts/frontend.mjs --m1-test
+CARGO_HOME="$PWD/.build/cargo" CARGO_TARGET_DIR="$PWD/target" CARGO_NET_OFFLINE=true \
+  .build/node-v24.12.0-darwin-arm64/bin/node node_modules/@tauri-apps/cli/tauri.js \
+  build --debug --features m1-test --config src-tauri/tauri.test.conf.json \
+  --target aarch64-apple-darwin --bundles app --no-sign --no-binary-patching --ci -- --locked
+node scripts/test-web-regression.mjs
+node scripts/frontend.mjs
+```
+
+必须带测试配置，否则 automation 窗口与 test_agent_status 会被正式能力清单正确拒绝。测试脚本使用全新 web-regression 子目录，禁止改用会清空既有 m1-validation 的原始 onPrepare。测试完成恢复前端生产模式；正式构建不使用 m1-test 或 tauri.test.conf.json。
