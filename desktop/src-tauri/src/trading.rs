@@ -37,7 +37,7 @@ impl Broker {
         let id=request.get("id").and_then(Value::as_str).ok_or("请求无效")?.to_owned();
         if id.len()!=36 || !id.bytes().all(|x|x.is_ascii_hexdigit()||x==b'-'){return Err("请求无效".into());}
         let method=request.get("method").and_then(Value::as_str).ok_or("操作无效")?;
-        if !["view","validate","save","cancel","disconnect","refresh","appearance"].contains(&method){return Err("不接受此连接操作".into());}
+        if !["view","validate","save","cancel","disconnect","refresh"].contains(&method){return Err("不接受此连接操作".into());}
         let args=request.get("args").and_then(Value::as_array).ok_or("参数无效")?;if args.len()>1{return Err("参数无效".into());}
         let (sender,receiver)=mpsc::channel();self.pending.lock().unwrap().insert(id.clone(),sender);
         let bytes=serde_json::to_vec(&request).map_err(|_|"请求无效")?;
@@ -67,9 +67,48 @@ pub async fn trading(webview:Webview,request:Value,state:tauri::State<'_,Arc<Bro
     local(&webview)?;let broker=state.inner().clone();
     tauri::async_runtime::spawn_blocking(move||broker.request(request)).await.map_err(|_|"连接服务异常")?
 }
+#[derive(Clone, Copy, Debug, serde::Deserialize, PartialEq)]
+pub struct AgentRect { x:f64, y:f64, width:f64, height:f64 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Insets { left:f64, top:f64, right:f64, bottom:f64 }
+
+static CHAT_INSETS: Mutex<Insets> = Mutex::new(Insets{left:72.,top:56.,right:0.,bottom:0.});
+
+impl AgentRect {
+    fn checked(self, w:f64, h:f64)->Result<Insets, &'static str> {
+        let Self{x,y,width,height}=self;
+        if ![x,y,width,height,w,h].iter().all(|v|v.is_finite()) || x<0. || y<0.
+            || width<1. || height<1. || x+width>w || y+height>h {
+            return Err("聊天区域尺寸无效");
+        }
+        Ok(Insets{left:x,top:y,right:w-(x+width),bottom:h-(y+height)})
+    }
+}
+
+fn window_size(window:&tauri::Window)->Result<tauri::LogicalSize<f64>,String>{
+    let scale=window.scale_factor().map_err(|_|"无法读取缩放倍率")?;
+    Ok(window.inner_size().map_err(|_|"无法读取窗口尺寸")?.to_logical(scale))
+}
+
+pub fn chat_bounds(window:&tauri::Window)->Result<(tauri::LogicalPosition<f64>,tauri::LogicalSize<f64>),String>{
+    let size=window_size(window)?;
+    let m=*CHAT_INSETS.lock().map_err(|_|"无法读取聊天区域")?;
+    Ok((tauri::LogicalPosition::new(m.left,m.top),
+        tauri::LogicalSize::new((size.width-m.left-m.right).max(1.),(size.height-m.top-m.bottom).max(1.))))
+}
+
 #[tauri::command]
-pub fn agent_layout(webview:Webview,visible:bool)->Result<(),String>{
-    local(&webview)?;let app=webview.app_handle();
+pub fn agent_layout(webview:Webview,visible:bool,rect:AgentRect)->Result<(),String>{
+    local(&webview)?;
+    if webview.label()!="shell" {return Err("仅外壳页面可调整聊天区域".into());}
+    let app=webview.app_handle();
+    let size=window_size(&webview.window())?;
+    let insets=rect.checked(size.width,size.height)?;
+    *CHAT_INSETS.lock().map_err(|_|"无法保存聊天区域")?=insets;
+    #[cfg(feature="m1-test")]
+    { *MEASUREMENT.lock().unwrap()=Some((rect,size.width,size.height)); }
+    resize(app);
     if let Some(state)=app.try_state::<Arc<crate::DesktopState>>(){state.agent_visible.store(visible,std::sync::atomic::Ordering::SeqCst);}
     if let Some(fallback)=app.get_webview_window("harness-window"){if visible{let _=fallback.show();}else{let _=fallback.hide();}}
     if let Some(agent)=app.get_webview("agent"){if visible{agent.show()}else{agent.hide()}.map_err(|_|"无法切换Agent页面")?;}
@@ -127,10 +166,9 @@ pub fn profile(data: &Path, home: &Path, node: &Path, harness_resources: &Path) 
 
 pub fn resize(app:&tauri::AppHandle){
     if let (Some(window),Some(agent))=(app.get_window("shell"),app.get_webview("agent")){
-        if let (Ok(size),Ok(scale))=(window.inner_size(),window.scale_factor()){
-            let size=size.to_logical::<f64>(scale);
-            let _=agent.set_position(tauri::LogicalPosition::new(56.0,36.0));
-            let _=agent.set_size(tauri::LogicalSize::new((size.width-56.0).max(1.0),(size.height-36.0).max(1.0)));
+        if let Ok((position,size))=chat_bounds(&window){
+            let _=agent.set_position(position);
+            let _=agent.set_size(size);
         }
     }
 }
@@ -141,16 +179,80 @@ pub fn ready(app:&tauri::AppHandle){
 }
 
 #[cfg(feature="m1-test")]
+static MEASUREMENT:Mutex<Option<(AgentRect,f64,f64)>>=Mutex::new(None);
+
+// Test-only, bound to this process's synthetic windows and owned test directory.
+#[cfg(feature="m1-test")]
 #[tauri::command]
-pub fn test_agent_status(webview:Webview)->Result<Value,String>{
+pub fn test_agent_status(webview:Webview, action:Option<String>)->Result<Value,String>{
     local(&webview)?; let app=webview.app_handle(); let state=app.state::<Arc<crate::DesktopState>>();
     let agent=app.get_webview("agent");
-    Ok(serde_json::json!({"embedded":agent.is_some(),"ready":state.agent_ready.load(std::sync::atomic::Ordering::SeqCst),
+    let shell=app.get_window("shell").ok_or("missing shell")?;
+    let view=app.get_webview("shell").ok_or("missing shell view")?;
+    let other=app.get_window("automation").ok_or("missing automation")?;
+    let data=crate::test_isolation::LAUNCH.get().unwrap().data.join("runtime");
+    let act=action.as_deref().unwrap_or("");
+    if act=="dialog-visible" || act=="dialog-dismissed" {
+        if webview.label()!="shell"{return Err("wrong dialog host".into())}
+        std::fs::write(data.join(act),b"ok").map_err(|_|"marker")?;
+        return Ok(Value::Null);
+    }
+    if !act.is_empty() && webview.label()!="automation" {return Err("wrong caller".into());}
+    let size=window_size(&shell)?;
+    let mut rejected=false;
+    match act {
+        "full"|"restore"=>shell.set_fullscreen(act=="full").map_err(|_|"fullscreen")?,
+        "dialog"=>view.eval("window.testConnectionDialog()").map_err(|_|"dialog")?,
+        "dismiss"=>view.eval("window.testCloseDialog()").map_err(|_|"dialog")?,
+        "invalid"=>{
+            let r=AgentRect{x:0.,y:0.,width:1.,height:1.};
+            let old=*CHAT_INSETS.lock().unwrap();
+            rejected=[AgentRect{x:-1.,..r},AgentRect{width:f64::INFINITY,..r},AgentRect{width:size.width+1.,..r}]
+                .iter().all(|rect|agent_layout(view.clone(),false,*rect).is_err())
+                && agent_layout(agent.clone().ok_or("missing agent")?,false,r).is_err()
+                && old==*CHAT_INSETS.lock().unwrap()
+                && state.agent_visible.load(std::sync::atomic::Ordering::SeqCst);
+        },
+        _=>{}
+    }
+    extern "C" {
+        fn ui_probe(shell:*mut std::ffi::c_void, automation:*mut std::ffi::c_void,
+            root:*const std::ffi::c_char, action:*const std::ffi::c_char, bounds:*mut f64)->i32;
+    }
+    let root=std::ffi::CString::new(data.as_os_str().as_encoded_bytes()).map_err(|_|"path")?;
+    let command=std::ffi::CString::new(act).map_err(|_|"action")?;
+    let mut bounds=[0f64;4];
+    let flags=unsafe{ui_probe(shell.ns_window().map_err(|_|"shell")?,other.ns_window().map_err(|_|"automation")?,
+        root.as_ptr(),command.as_ptr(),bounds.as_mut_ptr())};
+    if flags<0{return Err("native probe rejected action".into());}
+    let measured=*MEASUREMENT.lock().unwrap();
+    let delta=measured.map(|(rect,_,_)|{
+        let edges=[rect.x,rect.y,rect.x+rect.width,rect.y+rect.height];
+        bounds.iter().zip(edges).map(|(a,b)|(a-b).abs()).fold(0.,f64::max)
+    });
+    Ok(serde_json::json!({"loads":crate::CHAT_FINISHED.load(std::sync::atomic::Ordering::SeqCst),"embedded":agent.is_some(),
+        "width":size.width,"height":size.height,"invalidRejected":rejected,"delta":delta,
+        "measured":measured.is_some_and(|(_,w,h)|w==size.width && h==size.height),
+        "light":flags&1!=0,"darkRequested":flags&2!=0,"hidden":flags&4!=0,"full":shell.is_fullscreen().unwrap_or(false),"ready":state.agent_ready.load(std::sync::atomic::Ordering::SeqCst),
         "appPid":std::process::id(),"harnessPid":state.child.lock().unwrap().as_ref().map(Child::id),
         "brokerPid":app.state::<Arc<Broker>>().child.lock().unwrap().as_ref().map(Child::id),
         "port":state.port.load(std::sync::atomic::Ordering::SeqCst),
         "credentialAccessDenied":agent.as_ref().map(|a|local(a).is_err()).unwrap_or(false),
         "loopback":agent.as_ref().and_then(|a|a.url().ok()).map(|u|u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")).unwrap_or(false)}))
+}
+
+#[cfg(test)]
+#[test]
+fn accepts_only_finite_contained_agent_rects(){
+    let r=AgentRect{x:72.,y:56.,width:880.,height:580.};
+    assert_eq!(r.checked(960.,640.),Ok(Insets{left:72.,top:56.,right:8.,bottom:4.}));
+    for v in [f64::INFINITY,f64::NEG_INFINITY,f64::NAN,-1.,1000.]{
+        for bad in [AgentRect{x:v,..r},AgentRect{y:v,..r},AgentRect{width:v,..r},AgentRect{height:v,..r}]{
+            assert!(bad.checked(960.,640.).is_err());
+        }
+    }
+    assert!(AgentRect{width:0.,..r}.checked(960.,640.).is_err());
+    assert!(AgentRect{height:0.5,..r}.checked(960.,640.).is_err());
 }
 
 #[cfg(test)]

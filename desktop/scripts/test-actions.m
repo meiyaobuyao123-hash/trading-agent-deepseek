@@ -52,3 +52,250 @@ void test_window_cycle(void *win, const char *path, bool quit) {
         });
     });
 }
+
+#import <WebKit/WebKit.h>
+
+// Use the standard AppKit content rectangle. Frame and display dimensions
+// are diagnostic only, never a replacement for measuring the client area.
+static void sizeWindow(NSWindow *window, int w, int h) {
+    NSRect usable=window.screen.visibleFrame;
+    NSRect rect=[window frameRectForContentRect:NSMakeRect(0,0,w,h)];
+    rect.origin.x=round(NSMidX(usable)-rect.size.width/2);
+    rect.origin.y=NSMaxY(usable)-rect.size.height;
+    [window setFrame:rect display:YES animate:NO];
+}
+static NSArray *pixels(NSSize size) { return @[@(size.width),@(size.height)]; }
+static void measure(NSWindow *window, WKWebView *local, WKWebView *chat, NSString *file) {
+    // Never evaluate any script in the remote Harness child.
+    if(![local.URL.scheme isEqual:@"tauri"] || ![local.URL.host isEqual:@"localhost"] ||
+       local.window!=window) return;
+    NSArray *content=pixels(window.contentView.bounds.size), *bounds=pixels(local.bounds.size);
+    NSArray *frame=pixels(window.frame.size), *screen=pixels(window.screen.visibleFrame.size);
+    // Convert both views to the same NSWindow base coordinate space (y increases upward).
+    NSRect pageRect=[local convertRect:local.bounds toView:nil];
+    NSRect chatRect=chat?[chat convertRect:chat.bounds toView:nil]:NSZeroRect;
+    BOOL shown=chat && chat.window==window && !chat.hiddenOrHasHiddenAncestor;
+    NSString *script=@"(()=>{const h=document.querySelector('.tc-heading'),r=h?.getBoundingClientRect();"
+        "const visible=!!r&&r.width>0&&r.top>=0&&r.bottom<=innerHeight&&r.left>=0&&r.right<=innerWidth&&"
+        "getComputedStyle(h).visibility==='visible'&&[r.left+1,r.right-1].every(x=>"
+        "[r.top+1,r.bottom-1].every(y=>h.contains(document.elementFromPoint(x,y))));"
+        "return [innerWidth,innerHeight,r?.top??0,r?.bottom??0,visible]})()";
+    [local evaluateJavaScript:script completionHandler:^(NSArray *values,NSError *error){
+        if(error || ![values isKindOfClass:NSArray.class] || values.count!=5)return;
+        NSMutableDictionary *sizes=[@{@"content":content,@"bounds":bounds,@"inner":@[values[0],values[1]],
+                                    @"frame":frame,@"screen":screen} mutableCopy];
+        if(shown){
+            sizes[@"headerTop"]=@(NSMaxY(pageRect)-[values[2] doubleValue]);
+            sizes[@"headerBottom"]=@(NSMaxY(pageRect)-[values[3] doubleValue]);
+            sizes[@"chatTop"]=@(NSMaxY(chatRect));
+            sizes[@"headerVisible"]=values[4];
+        }
+        [[NSJSONSerialization dataWithJSONObject:sizes options:0 error:nil] writeToFile:file atomically:YES];
+    }];
+}
+
+// These functions are linked only into the isolated test executable. No screen
+// capture, clipboard, global events, accessibility permissions or chat scripts.
+static void views(NSView *root, NSMutableArray<WKWebView *> *list) {
+    if ([root isKindOfClass:WKWebView.class]) { [list addObject:(WKWebView *)root]; return; }
+    for (NSView *v in root.subviews) views(v,list);
+}
+static void press(NSWindow *window, NSString *key, unsigned short code, NSUInteger flags) {
+    for(int i=0;i<2;i++){
+        NSEvent *event=[NSEvent keyEventWithType:i?NSEventTypeKeyUp:NSEventTypeKeyDown
+            location:NSZeroPoint modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime
+            windowNumber:window.windowNumber context:nil characters:key charactersIgnoringModifiers:key
+            isARepeat:NO keyCode:code];
+        // Dispatch through AppKit so WebKit sees the modifier flags in NSApp.currentEvent.
+        [NSApp postEvent:event atStart:NO];
+    }
+}
+// Focus the composer in this test's 960×640 synthetic empty chat using only
+// window-local events. The input lies below the model/workspace toolbar.
+static void clickInChat(NSWindow *shell, WKWebView *chat, double x, double y) {
+    NSRect rect=[chat convertRect:chat.bounds toView:nil];
+    NSPoint at=NSMakePoint(NSMinX(rect)+NSWidth(rect)*x, NSMinY(rect)+NSHeight(rect)*y);
+    for (int i=0;i<2;i++) {
+        NSEvent *click=[NSEvent mouseEventWithType:i?NSEventTypeLeftMouseUp:NSEventTypeLeftMouseDown
+              location:at modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+              windowNumber:shell.windowNumber context:nil eventNumber:1 clickCount:1 pressure:i?0:1];
+        [NSApp postEvent:click atStart:NO];
+    }
+}
+static void snapshot(WKWebView *page, WKWebView *child, NSRect frame, NSString *path){
+    NSSize size=page.bounds.size;
+    [page takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *base,NSError *error){
+        if(!base || error) return;
+        void (^save)(NSImage *)=^(NSImage *chat){
+            NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+              pixelsWide:size.width pixelsHigh:size.height bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
+              isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+            [NSGraphicsContext saveGraphicsState];
+            NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+            [base drawInRect:NSMakeRect(0,0,size.width,size.height)];
+            if(chat)[chat drawInRect:frame];
+            [NSGraphicsContext restoreGraphicsState];
+            [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+                writeToFile:path options:NSDataWritingAtomic error:nil];
+        };
+        if(!child)save(nil);
+        else [child takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image,NSError *err){
+            if(image && !err)save(image);
+        }];
+    }];
+}
+static BOOL inside(WKWebView *view, NSResponder *responder) {
+    return responder==view || ([responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:view]);
+}
+static void saveResult(NSString *root,NSString *name,NSDictionary *data) {
+    NSData *json=[NSJSONSerialization dataWithJSONObject:data options:0 error:nil];
+    [json writeToFile:[root stringByAppendingPathComponent:name] atomically:YES];
+}
+// A/B/C use the native backing pixels, with neither masks nor fuzz. Never inspect the chat DOM.
+static void stableChat(WKWebView *chat, WKWebView *base, NSString *root, NSString *phase,
+                       NSTimeInterval deadline, NSData *previous) {
+    NSString *stem=[@"draft-" stringByAppendingString:phase];
+    void (^fail)(NSString *)=^(NSString *why){saveResult(root,[stem stringByAppendingString:@".json"],@{@"failure":why});};
+    BOOL (^visible)(void)=^BOOL{
+        return chat && base && chat.window && chat.window==base.window && chat.window.visible &&
+            !chat.hiddenOrHasHiddenAncestor && !chat.loading && inside(base,chat.window.firstResponder) &&
+            NSEqualSizes(chat.bounds.size, NSMakeSize(888,584));
+    };
+    if(!visible()){fail(@"visibility, size or focus");return;}
+    [chat takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image,NSError *error){
+        if(error || !image || !visible() || !NSEqualSizes(chat.bounds.size,image.size)){fail(@"snapshot");return;}
+        CGImageRef src=[image CGImageForProposedRect:NULL context:nil hints:nil];
+        if(!src){fail(@"snapshot pixels");return;}
+        size_t w=CGImageGetWidth(src),h=CGImageGetHeight(src);
+        if(!w||!h||w>4096||h>4096){fail(@"pixel dimensions");return;}
+        NSMutableData *rgba=[NSMutableData dataWithLength:w*h*4];
+        CGColorSpaceRef color=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx=CGBitmapContextCreate(rgba.mutableBytes,w,h,8,w*4,color,kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(color);
+        if(!ctx){fail(@"bitmap");return;}
+        CGContextDrawImage(ctx,CGRectMake(0,0,w,h),src);
+        CGContextRelease(ctx);
+        if(NSProcessInfo.processInfo.systemUptime>deadline){fail(@"unstable after 3 seconds");return;}
+        if(![rgba isEqualToData:previous]){
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,160*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                stableChat(chat,base,root,phase,deadline,rgba);
+            });
+            return;
+        }
+        NSString *path=[root stringByAppendingPathComponent:stem];
+        NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithCGImage:src];
+        if(![rgba writeToFile:[path stringByAppendingString:@".rgba"] atomically:YES] ||
+           ![[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+             writeToFile:[path stringByAppendingString:@".png"] atomically:YES]){fail(@"save");return;}
+        saveResult(root,[stem stringByAppendingString:@".json"],@{@"w":@(w),@"h":@(h)});
+    }];
+}
+int ui_probe(void *s, void *a, const char *dir, const char *cmd, double *edges) {
+    if(!NSThread.isMainThread) return -1;
+    NSWindow *shell=(__bridge NSWindow *)s, *automation=(__bridge NSWindow *)a;
+    NSString *root=[NSString stringWithUTF8String:dir],*action=[NSString stringWithUTF8String:cmd];
+    NSMutableArray *main=[NSMutableArray array], *other=[NSMutableArray array];
+    views(shell.contentView,main); views(automation.contentView,other);
+    WKWebView *base=nil,*chat=nil,*control=other.firstObject;
+    for(WKWebView *v in main){
+        if([v.URL.scheme isEqualToString:@"tauri"])base=v;
+        else if([v.URL.scheme isEqualToString:@"http"])chat=v;
+    }
+    NSRect frame=NSZeroRect;
+    if(base && chat){
+        frame=[chat convertRect:chat.bounds toView:base];
+        if(base.flipped) frame.origin.y=base.bounds.size.height-NSMaxY(frame);
+        edges[0]=NSMinX(frame); edges[1]=base.bounds.size.height-NSMaxY(frame);
+        edges[2]=NSMaxX(frame); edges[3]=base.bounds.size.height-NSMinY(frame);
+    }
+    NSArray<NSString *> *args=[action componentsSeparatedByString:@"-"];
+    if(args.count==3 && ([args[0] isEqual:@"view"] || [args[0] isEqual:@"shell"])){
+        NSWindow *window=[args[0] isEqual:@"view"]?automation:shell;
+        int w=args[1].intValue,h=args[2].intValue;
+        if(w<960||h<640||w>1440||h>820)return -1;
+        [window makeKeyAndOrderFront:nil];
+        sizeWindow(window,w,h);
+    } else if(args.count==2 && ([args[0] isEqual:@"measureView"] || [args[0] isEqual:@"measureShell"])){
+        int idx=args[1].intValue;
+        if(idx<1||idx>128)return -1;
+        BOOL mainView=[args[0] isEqual:@"measureShell"];
+        NSString *file=[root stringByAppendingPathComponent:[NSString stringWithFormat:@"viewport-%d.json",idx]];
+        measure(mainView?shell:automation,mainView?base:control,mainView?chat:nil,file);
+    } else if(args.count==2 && ([args[0] isEqual:@"shot"]||[args[0] isEqual:@"chat"])){
+        int index=args[1].intValue;
+        BOOL combined=[args[0] isEqual:@"chat"];
+        if(index<1||index>32||!control||(combined&&(!base||!chat||chat.hidden)))return -1;
+        NSString *name=[NSString stringWithFormat:@"picture-%d.png",index];
+        snapshot(combined?base:control,combined?chat:nil,frame,[root stringByAppendingPathComponent:name]);
+    } else if(args.count==3 && [args[0] isEqual:@"pointer"]){
+        int x=args[1].intValue,y=args[2].intValue;
+        if(x<=0||x>=control.bounds.size.width||y<=0||y>=control.bounds.size.height)return -1;
+        NSPoint location=[control convertPoint:NSMakePoint(x,control.flipped?y:control.bounds.size.height-y) toView:nil];
+        NSEvent *move=[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:location
+             modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+             windowNumber:automation.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0];
+        [NSApp activateIgnoringOtherApps:YES];
+        [automation makeKeyAndOrderFront:nil];
+        automation.acceptsMouseMovedEvents=YES;
+        [NSApp postEvent:move atStart:NO];
+    } else if([action isEqual:@"keyboard"]){
+        [NSApp activateIgnoringOtherApps:YES];
+        [automation makeKeyAndOrderFront:nil];
+        [automation makeFirstResponder:control];
+        later(^{
+            NSResponder *responder=automation.firstResponder;
+            saveResult(root,@"keyboard.json",@{@"active":@(NSApp.active),@"keyWindow":@(automation.isKeyWindow),
+                @"responder":responder?NSStringFromClass(responder.class):@"none",@"inside":@(inside(control,responder))});
+        });
+    } else if([@[@"tab",@"space",@"escape"] containsObject:action]){
+        if(!automation.isKeyWindow || !inside(control,automation.firstResponder))return -1;
+        if([action isEqual:@"tab"])press(automation,@"\t",48,0);
+        if([action isEqual:@"space"])press(automation,@" ",49,0);
+        if([action isEqual:@"escape"])press(automation,@"\033",53,0);
+    } else if([action isEqual:@"draft"]){
+        if(!chat || chat.hidden)return -1;
+        [NSApp activateIgnoringOtherApps:YES];[shell makeKeyAndOrderFront:nil];[shell makeFirstResponder:chat];
+        [chat findString:@"预览版说明" withConfiguration:nil completionHandler:^(WKFindResult *r){
+          if(r.matchFound)clickInChat(shell,chat,0.74,0.295);
+          later(^{
+           [chat findString:@"开始使用" withConfiguration:nil completionHandler:^(WKFindResult *prompt){
+            if(prompt.matchFound)clickInChat(shell,chat,0.671,0.598);
+            later(^{
+                // Match the empty composer's pointer and focus history to draft-input.
+                [shell makeFirstResponder:chat];
+                clickInChat(shell,chat,0.65,0.46);
+                later(^{
+                    if(!inside(chat,shell.firstResponder))return;
+                    [shell makeFirstResponder:base];
+                    later(^{stableChat(chat,base,root,@"A",NSProcessInfo.processInfo.systemUptime+3,nil);});
+                });
+            });
+           }];
+          });
+        }];
+    } else if([action isEqual:@"draft-input"]){
+        if(!chat || chat.hidden || !shell.isKeyWindow)return -1;
+        [shell makeFirstResponder:chat];
+        clickInChat(shell,chat,0.65,0.46);
+        later(^{
+            if(!inside(chat,shell.firstResponder))return;
+            NSString *draft=@"uicanary";
+            const unsigned short codes[]={32,34,8,0,45,0,15,16};
+            for(int i=0;i<draft.length;i++)press(shell,[draft substringWithRange:NSMakeRange(i,1)],codes[i],0);
+            later(^{
+                [shell makeFirstResponder:base];
+                later(^{stableChat(chat,base,root,@"B",NSProcessInfo.processInfo.systemUptime+3,nil);});
+            });
+        });
+    } else if([action isEqual:@"check-draft"]){
+        [shell makeFirstResponder:base];
+        later(^{stableChat(chat,base,root,@"C",NSProcessInfo.processInfo.systemUptime+3,nil);});
+    }
+    NSArray *styles=@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua];
+    int result=0;
+    if([[shell.effectiveAppearance bestMatchFromAppearancesWithNames:styles] isEqual:NSAppearanceNameAqua] &&
+       [[automation.effectiveAppearance bestMatchFromAppearancesWithNames:styles] isEqual:NSAppearanceNameAqua])result|=1;
+    if([[[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"] isEqual:@"Dark"])result|=2;
+    if(!chat||chat.hiddenOrHasHiddenAncestor)result|=4;
+    return result;
+}

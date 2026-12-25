@@ -19,7 +19,9 @@ HARNESS_VERSION = json.loads((DESKTOP/'runtime/package.json').read_bytes())['dep
 SUPPORT = Path(pwd.getpwuid(os.geteuid()).pw_dir) / 'Library/Application Support'
 TEST_ID = 'com.wenruiwei.tradingagent.deepseek.test'
 BASE = SUPPORT / TEST_ID
-APP = DESKTOP / 'target/aarch64-apple-darwin/debug/bundle/macos/DeepSeek Trading Agent Test.app'
+# The manual preview may still be running from target. Only these two build roots are valid.
+TEST_TARGET = DESKTOP / ('target/ui-review' if os.environ.get('DSH_UI_SEPARATE_TARGET')=='1' else 'target')
+APP = TEST_TARGET / 'aarch64-apple-darwin/debug/bundle/macos/DeepSeek Trading Agent Test.app'
 BROKER = DESKTOP / '.build/m1-fixture/test-broker.mjs'
 RELEASE = DESKTOP / 'target/aarch64-apple-darwin/release/bundle/macos/DeepSeek Trading Agent.app'
 NAME = re.compile(r'run-[a-f0-9]{32}')

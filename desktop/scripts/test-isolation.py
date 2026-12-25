@@ -27,7 +27,7 @@ def report(text):
 def run(argv, cwd=DESKTOP, **extra):
     # Capture only test-runner output. Do not export the calling shell's secrets.
     allowed = ['PATH','HOME','TMPDIR','RUSTUP_HOME','RUSTUP_TOOLCHAIN','LANG','DSH_TEST_RUN',
-               'DSH_TEST_APP_RUN','DSH_TEST_OWNER','CARGO_HOME','CARGO_NET_OFFLINE',
+               'DSH_TEST_APP_RUN','DSH_TEST_OWNER','DSH_UI_SEPARATE_TARGET','CARGO_HOME','CARGO_NET_OFFLINE',
                'CARGO_TARGET_DIR','CLANG_MODULE_CACHE_PATH','DEVELOPER_DIR','SDKROOT']
     env={key:os.environ[key] for key in allowed if key in os.environ}
     proc=sp.run(argv,cwd=cwd,env={**env,**extra},stdin=sp.DEVNULL,
@@ -37,8 +37,8 @@ def run(argv, cwd=DESKTOP, **extra):
     for line in clean.splitlines():
         if re.search('cookie|token|authorization|session id|password|secret|passphrase|credential|launchurl|authurl',line,re.I):
             continue
-        if proc.returncode and not re.search('connections.json|0x[0-9A-Fa-f]{12,}|[?&].*=',line) or re.search(r'test result:|^test .+ \.\.\. (ok|ignored)|\bpassed\b|passing|appExited|denied|隔离|^发行|^本次|^packaged|loaded$|^negative |^unexpected ',line):
-            print(line[:280],flush=True)
+        if proc.returncode and not re.search('connections.json|0x[0-9A-Fa-f]{12,}|[?&].*=',line) or re.search(r'test result:|^test .+ \.\.\. (ok|ignored)|\bpassed\b|keyboard probe|draft measurements|passing|appExited|denied|隔离|^发行|^本次|^packaged|loaded$|^negative |^unexpected ',line):
+            print(line[:520] if re.search(r'viewport passed|VIEWPORT_MISMATCH|HEADER_MISMATCH',line) else line[:280],flush=True)
     if proc.returncode:
         raise RuntimeError('命令退出码 '+str(proc.returncode))
     return proc.stdout if "scripts/test-network.mjs" in argv else clean
@@ -133,6 +133,19 @@ def security(runs):
     print('安全扫描通过',result['filesScanned'],'历史',result['historyBlobs'],'登录网址文件',result['knownPrivateHarnessRuntimeAuthRecords'],flush=True)
 
 
+def window_regression(runs):
+    try:
+        run([NODE,'scripts/test-web-regression.mjs'])
+    except RuntimeError:
+        # Only a deferred, ordinary UI failure may continue to the independent scan.
+        # An isolation or geometry failure must stop after the process check.
+        if ((runs.data/'wdio/test-artifacts/ordinary-ui-failure').is_file()
+                and (runs.data/'wdio/cleanup.json').is_file()):
+            security(runs)
+            export_ui(runs,partial=True)
+        raise
+
+
 def checks(runs):
     report('静态正式标识检查及负例')
     run([*PY,'scripts/check-isolation.py'])
@@ -154,17 +167,53 @@ def checks(runs):
     report('trading-core 单元测试')
     result=run([NODE,'node_modules/vitest/vitest.mjs','run','--no-file-parallelism'],cwd=CORE)
     assert re.search(r'Tests\s+33 passed',result),'原有 33 项未全部运行'
+    report('显示格式单元测试')
+    formats=run([NODE,'node_modules/vitest/vitest.mjs','run','--root','packages/ui','--no-file-parallelism'],cwd=CORE)
+    assert re.search(r'Tests\s+3 passed',formats),'显示格式单元测试不完整'
     report('发行资源、无测试参数、独立 Harness、可选模块')
     run([*PY,'scripts/check-packaged-runtime.py'])
     report('合成 Broker 设置重启')
     run([NODE,'scripts/release-broker-deepseek.mjs'],cwd=CORE)
     report('M1 串行界面和退出回收')
-    run([NODE,'scripts/test-web-regression.mjs'])
+    window_regression(runs)
     assert json.loads((runs.data/'wdio/cleanup.json').read_bytes())==dict(
         appExited=True,harnessExited=True,brokerExited=True,portReleased=True,noKey=True)
     report('两个隔离目录安全扫描及反例')
     security(runs)
+    export_ui(runs)
     print('独立测试目录和权限检查完成', flush=True)
+
+
+def export_ui(runs,partial=False):
+    if os.environ.get('DSH_UI_REVIEW')=='1':
+        import shutil
+        from test_paths import checked_run, receipt
+        assert receipt(checked_run(runs.data)) == runs.marker
+        src=runs.data/'wdio/test-artifacts/screenshots'
+        dest=DESKTOP/'.build'/('ui-review-'+runs.data.name)
+        expected={f'{stem}-{size}.png' for stem in ['startup','failure','settings','empty-exchanges','empty-assets',
+                  'connect-1','connect-2','connect-2-hl','connect-3','connect-4','disconnect','assets','exchanges','agent']
+                  for size in ['960x640','1440x820']}
+        actual={p.name for p in src.glob('*.png')}
+        if partial:
+            dest=dest.with_name(dest.name+'-incomplete')
+            assert actual<=expected
+        else:
+            assert actual==expected
+        dest.mkdir(mode=0o700)
+        for name in sorted(actual):
+            p=src/name
+            assert p.resolve()==p and p.is_file() and p.stat().st_size<5000000
+            shutil.copyfile(p,dest/name)
+        assert receipt(checked_run(runs.app)) == runs.marker
+        for name in ['draft-A.png','draft-B.png','draft-C.png','draft-rect.json','keyboard.json']:
+            p=runs.app/'runtime'/name
+            if partial and not p.exists():
+                continue
+            assert p.resolve()==p and p.is_file() and p.stat().st_size<5000000
+            (dest/'proof').mkdir(exist_ok=True)
+            shutil.copyfile(p,dest/'proof'/name)
+        print('仅导出本轮合成截图',dest.name,len(actual),flush=True)
 
 
 def main():

@@ -1,1 +1,20 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DeepSeek Trading Agent</title><link rel="stylesheet" href="trading.css"><style>body{margin:0}#agent-loading{position:fixed;inset:36px 0 0 56px;background:var(--tc-bg);color:var(--tc-text);padding:80px;z-index:5;font-family:-apple-system,sans-serif}#agent-loading[hidden]{display:none}#details{font-size:12px;color:var(--tc-muted)}#spinner{width:18px;height:18px;border:2px solid var(--tc-border);border-top-color:var(--tc-accent);border-radius:50%}</style></head><body><div id="trading-shell"></div><section id="agent-loading"><h1 id="heading">正在启动 DeepSeek Harness</h1><p id="message">正在使用 App 自带的 Node.js 启动原版界面。你可以先查看其他页面。</p><div id="spinner"></div><p id="details"></p></section><script type="module" src="app.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>DeepSeek Trading Agent</title>
+  <link rel="stylesheet" href="trading.css">
+</head>
+<body>
+  <div id="trading-shell"></div>
+  <section id="agent-loading" hidden aria-live="polite">
+    <h2 id="heading">正在启动</h2>
+    <div id="spinner" aria-hidden="true"></div>
+    <p id="message">你可以先看其他页面</p>
+    <button id="explain" aria-controls="cause" aria-expanded="false" hidden>查看原因</button>
+    <div id="cause" hidden><p id="reason"></p><p id="details"></p></div>
+  </section>
+  <script type="module" src="app.js"></script>
+</body></html>

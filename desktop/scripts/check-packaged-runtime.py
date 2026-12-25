@@ -25,6 +25,17 @@ binary = (RELEASE/'Contents/MacOS/deepseek-harness-desktop').read_bytes()
 assert all(flag not in binary for flag in [b'--m1-test-data',b'--m1-test-broker'])
 print('发行版二进制不含两项测试参数', flush=True)
 spec = json.loads((DESKTOP/'src-tauri/tauri.conf.json').read_bytes())
+# Debug Web Inspector support must not leak into the shipped macOS bundle.
+features = subprocess.check_output([
+    'cargo','tree','--offline','--locked','--manifest-path','src-tauri/Cargo.toml',
+    '--target','aarch64-apple-darwin','--edges','normal','--prefix','none',
+    '--format','{p}|{f}'], cwd=DESKTOP, text=True)
+for crate in ('tauri','tauri-runtime','tauri-runtime-wry','wry'):
+    rows = [line.partition('|')[2].split(',') for line in features.splitlines() if line.startswith(crate+' v')]
+    assert rows and not any('devtools' in row for row in rows), crate+' release devtools'
+assert not any(w.get('devtools') for w in spec['app']['windows'])
+assert b'setInspectable:' not in binary and b'developerExtrasEnabled' not in binary, 'Web Inspector in release'
+print('发行版 devtools 特性、配置及 Web Inspector 开关检查通过', flush=True)
 info = plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
 assert info['CFBundleShortVersionString']==spec['version'] and info['CFBundleIdentifier']==spec['identifier']
 assert (DESKTOP/'runtime/package-lock.json').read_bytes()==(bundle/'package-lock.json').read_bytes()

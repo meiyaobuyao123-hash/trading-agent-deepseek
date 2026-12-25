@@ -237,8 +237,13 @@ fn data_path(app:&tauri::AppHandle)->PathBuf {
     #[cfg(not(feature="m1-test"))]
     { if std::env::args().any(|a|a=="--diagnostic-no-key"){path.join("diagnostics")}else{path} }
 }
+#[cfg(feature="m1-test")]
+static CHAT_FINISHED:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+
 fn finished(app:&tauri::AppHandle,label:&str,url:&Url,state:&Arc<DesktopState>){
     if url.scheme()=="http" && url.host_str()==Some("127.0.0.1") && url.port()==Some(state.port.load(Ordering::SeqCst)){
+        #[cfg(feature="m1-test")]
+        if label=="agent" {CHAT_FINISHED.fetch_add(1,Ordering::SeqCst);}
         if !state.bootstrap_retried.swap(true,Ordering::SeqCst){
             if let (Some(agent),Some(bootstrap))=(app.get_webview(label),state.bootstrap_url.lock().unwrap().as_ref()) {let _=agent.navigate(bootstrap.clone());}
         }else{state.agent_ready.store(true,Ordering::SeqCst);trading::ready(app);}
@@ -250,12 +255,15 @@ fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(
     let builder=WebviewBuilder::new("agent",WebviewUrl::External(url.clone())).incognito(true)
         .on_navigation(move|u|u.as_str()=="about:blank" || u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")&&u.port()==Some(navigation.port.load(Ordering::SeqCst)))
         .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {finished(view.app_handle(),view.label(),payload.url(),&page);}});
-    match window.add_child(builder,tauri::LogicalPosition::new(56.0,36.0),tauri::LogicalSize::new(1184.0,784.0)){
+    let (position,size)=trading::chat_bounds(&window)?;
+    match window.add_child(builder,position,size){
         Ok(agent)=>{trading::resize(app);if !state.agent_visible.load(Ordering::SeqCst){let _=agent.hide();}Ok(())},
         Err(_)=>{
             // 预先评审的备用窗口；仍与shell隔离，不授交易所能力。
             let page=state.clone();let navigation=state.clone();
             WebviewWindowBuilder::new(app,"harness-window",WebviewUrl::External(url)).title("DeepSeek Harness")
+                .title_bar_style(tauri::TitleBarStyle::Transparent)
+                .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
                 .inner_size(1180.0,800.0).incognito(true)
                 .on_navigation(move|u|u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")&&u.port()==Some(navigation.port.load(Ordering::SeqCst)))
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {finished(view.app_handle(),view.label(),payload.url(),&page);}})
@@ -281,19 +289,32 @@ fn main() {
             let Some(lock)=instance_lock(&data)? else{std::process::exit(0);};
             for directory in ["harness","workspace","logs","runtime","agents","config","cache","data","state","tmp","webview"]{private_directory(&data.join(directory))?;}
             let resources=app.path().resource_dir()?;
+            #[cfg(feature="m1-test")]
+            if std::env::args().any(|arg|arg=="-AppleInterfaceStyle"){
+                let trading=data.join("trading");
+                private_directory(&trading)?;
+                use std::io::Write;
+                std::fs::OpenOptions::new().write(true).create_new(true).open(trading.join("connections.json"))?
+                    .write_all(br#"{"schemaVersion":1,"connections":[],"settings":{"appearance":"dark"},"snapshots":[]}"#)?;
+            }
             app.manage(trading::Broker::start(&resources,&data)?);
             let state=Arc::new(DesktopState{child:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
             app.manage(state.clone());
             let page=state.clone();
             WebviewWindowBuilder::new(app,"shell",WebviewUrl::App("index.html".into()))
+                .title_bar_style(tauri::TitleBarStyle::Transparent)
+                .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
                 .title(app.config().product_name.as_deref().unwrap_or("DeepSeek Trading Agent"))
                 .inner_size(1240.0,820.0).min_inner_size(960.0,640.0).incognito(true).data_directory(data.join("webview"))
                 .on_navigation(|url|url.scheme()=="tauri" && url.host_str()==Some("localhost") || url.as_str()=="about:blank")
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {
+                    if page.agent_ready.load(Ordering::SeqCst){let _=view.eval("window.agentStatus?.('ready')");}
                     if let Some((message,log))=page.error.lock().unwrap().as_ref(){let _=view.eval(format!("window.showStartupError?.({},{})",serde_json::to_string(message).unwrap(),serde_json::to_string(log).unwrap()));}
                 }}).build()?;
             #[cfg(feature="m1-test")]
             WebviewWindowBuilder::new(app,"automation",WebviewUrl::App("index.html".into())).title("DeepSeek M1 自动化测试")
+                .title_bar_style(tauri::TitleBarStyle::Transparent)
+                .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
                 .inner_size(1240.0,820.0).build()?;
             let menu=tauri::menu::Menu::default(app.handle())?;
             let submenu=tauri::menu::SubmenuBuilder::new(app,"页面")

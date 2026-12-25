@@ -1,4 +1,18 @@
+import {dirname,join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {mkdir,readFile} from 'node:fs/promises';
 import {build} from 'esbuild';import {copyFile} from 'node:fs/promises';import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),test=process.argv.includes('--m1-test');
 await build({entryPoints:['frontend/main.ts'],outfile:'frontend/app.js',bundle:true,format:'esm',platform:'browser',target:'es2023',define:{__M1_TEST__:test?'true':'false'}});
-await copyFile(require.resolve('@trading-agent/trading-core/style.css'),'frontend/trading.css');
+const style=require.resolve('@trading-agent/trading-core/style.css');
+await copyFile(style,'frontend/trading.css');
+await mkdir('frontend/fonts',{recursive:true});
+for(const [file,hash] of Object.entries({
+  'Geist-Variable.woff2':'67bf41ef6cef0fc7d3e1e5abe1e04e1e1d4ba0792ae2da13658b72c1b6b7c2ef',
+  'GeistMono-Variable.woff2':'a3046bc79f8898944237f1a313717eb814d269de934e00f8ab9501d473f84c6e',
+  'LICENSE.txt':'930853ee1daa68554d9e35c8a9175affb74f699fad9a5da6ee5ebe76379d9137'
+})){
+  const from=join(dirname(style),'fonts',file);
+  if(createHash('sha256').update(await readFile(from)).digest('hex')!==hash)throw Error('字体资源不匹配 '+file);
+  await copyFile(from,join('frontend/fonts',file));
+}
