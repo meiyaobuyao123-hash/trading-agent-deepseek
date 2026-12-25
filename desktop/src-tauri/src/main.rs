@@ -1,4 +1,8 @@
 mod trading;
+mod portal;
+mod links;
+#[cfg(feature="m1-test")]
+mod portal_test;
 #[cfg(any(test, feature="m1-test"))]
 mod test_isolation;
 use serde::Deserialize;
@@ -164,7 +168,16 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         .open(&log_path).map_err(|e| e.to_string())?;
     let stderr = log.try_clone().map_err(|e| e.to_string())?;
     let mut command = Command::new("/usr/bin/sandbox-exec");
-    command.arg("-p").arg(trading::profile(&data, &app.path().home_dir().map_err(|_|"找不到用户目录")?, &node, &harness_resources)).arg(&node).arg(entry).current_dir(&workspace).env_clear().env("LANG", "en_US.UTF-8")
+    command.arg("-p").arg(trading::profile(&data, &app.path().home_dir().map_err(|_|"找不到用户目录")?, &node, &harness_resources)).arg(&node);
+    #[cfg(feature="m1-test")]
+    if portal_test::enabled(){
+        let mock=data.join("tmp/portal-mock.mjs");
+        OpenOptions::new().create_new(true).write(true).mode(0o600).open(&mock)
+            .and_then(|mut f| f.write_all(include_bytes!("../../scripts/portal-mock.mjs"))).map_err(|_|"替身加载失败")?;
+        command.arg("--import").arg(mock);
+        fs::write(data.join("runtime/probe.sb"),trading::profile(&data,&app.path().home_dir().map_err(|_|"home")?,&node,&harness_resources)).map_err(|_|"profile")?;
+    }
+    command.arg(entry).current_dir(&workspace).env_clear().env("LANG", "en_US.UTF-8")
         .env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", node.parent().unwrap().display()))
         .env("DSH_DESKTOP_DESCRIPTOR", &descriptor_path).env("DSH_DESKTOP_LAUNCH_ID", &launch_id)
         .stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(stderr)).process_group(0);
@@ -200,6 +213,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
                 state.port.store(descriptor.port, Ordering::SeqCst);
                 *state.bootstrap_url.lock().unwrap() = Some(url.clone());
                 if !state.stopping.load(Ordering::SeqCst) {
+                    app.state::<Arc<portal::Portal>>().start(&app,&resources,&data,descriptor.port);
                     let handle=app.clone(); let next=state.clone();
                     app.run_on_main_thread(move||{ if attach_agent(&handle,next,url).is_err(){show_error(&handle,"无法嵌入Harness，请查看日志",&data_path(&handle).join("logs"));} }).map_err(|_|"无法创建Harness视图")?;
                 }
@@ -252,8 +266,11 @@ fn finished(app:&tauri::AppHandle,label:&str,url:&Url,state:&Arc<DesktopState>){
 fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(),String>{
     let window=app.get_window("shell").ok_or("主窗口已关闭")?;
     let page=state.clone(); let navigation=state.clone();
+    let (capture,external)=links::capture();
     let builder=WebviewBuilder::new("agent",WebviewUrl::External(url.clone())).incognito(true)
-        .on_navigation(move|u|u.as_str()=="about:blank" || u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")&&u.port()==Some(navigation.port.load(Ordering::SeqCst)))
+        .initialization_script(&capture)
+        .on_new_window(|url,_|links::intercept(url))
+        .on_navigation(move|u|u.as_str()=="about:blank" || links::navigation(u,navigation.port.load(Ordering::SeqCst),&external))
         .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {finished(view.app_handle(),view.label(),payload.url(),&page);}});
     let (position,size)=trading::chat_bounds(&window)?;
     match window.add_child(builder,position,size){
@@ -261,11 +278,14 @@ fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(
         Err(_)=>{
             // 预先评审的备用窗口；仍与shell隔离，不授交易所能力。
             let page=state.clone();let navigation=state.clone();
+            let (capture,external)=links::capture();
             WebviewWindowBuilder::new(app,"harness-window",WebviewUrl::External(url)).title("MoneyAgent")
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
                 .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
                 .inner_size(1180.0,800.0).incognito(true)
-                .on_navigation(move|u|u.scheme()=="http"&&u.host_str()==Some("127.0.0.1")&&u.port()==Some(navigation.port.load(Ordering::SeqCst)))
+                .initialization_script(&capture)
+                .on_new_window(|url,_|links::intercept(url))
+                .on_navigation(move|u|links::navigation(u,navigation.port.load(Ordering::SeqCst),&external))
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {finished(view.app_handle(),view.label(),payload.url(),&page);}})
                 .build().map_err(|_|"备用Harness窗口创建失败")?;
             if let Some(shell)=app.get_webview("shell"){let _=shell.eval("window.agentStatus?.('separate')");} Ok(())
@@ -297,9 +317,11 @@ fn main() {
                 std::fs::OpenOptions::new().write(true).create_new(true).open(trading.join("connections.json"))?
                     .write_all(br#"{"schemaVersion":1,"connections":[],"settings":{"appearance":"dark"},"snapshots":[]}"#)?;
             }
+            app.manage(portal::Portal::new());
             app.manage(trading::Broker::start(&resources,&data)?);
             let state=Arc::new(DesktopState{child:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
             app.manage(state.clone());
+            portal::start_clock(app.handle().clone(),state.clone());
             let page=state.clone();
             WebviewWindowBuilder::new(app,"shell",WebviewUrl::App("index.html".into()))
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
@@ -308,22 +330,35 @@ fn main() {
                 .inner_size(1240.0,820.0).min_inner_size(960.0,640.0).incognito(true).data_directory(data.join("webview"))
                 .on_navigation(|url|url.scheme()=="tauri" && url.host_str()==Some("localhost") || url.as_str()=="about:blank")
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {
+                    #[cfg(feature="m1-test")]
+                    portal_test::SHELL_LOADS.fetch_add(1, Ordering::SeqCst);
                     if page.agent_ready.load(Ordering::SeqCst){let _=view.eval("window.agentStatus?.('ready')");}
                     if let Some((message,log))=page.error.lock().unwrap().as_ref(){let _=view.eval(format!("window.showStartupError?.({},{})",serde_json::to_string(message).unwrap(),serde_json::to_string(log).unwrap()));}
                 }}).build()?;
             #[cfg(feature="m1-test")]
+            if !portal_test::enabled(){
             WebviewWindowBuilder::new(app,"automation",WebviewUrl::App("index.html".into())).title("DeepSeek M1 自动化测试")
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
                 .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
                 .inner_size(1240.0,820.0).build()?;
+            }
             let menu=tauri::menu::Menu::default(app.handle())?;
             let submenu=tauri::menu::SubmenuBuilder::new(app,"页面")
                 .item(&tauri::menu::MenuItem::with_id(app,"page-agent","Agent",true,Some("CmdOrCtrl+1"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-exchanges","交易所",true,Some("CmdOrCtrl+2"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-assets","资产",true,Some("CmdOrCtrl+3"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-settings","设置",true,Some("CmdOrCtrl+,"))?).build()?;
-            menu.append(&submenu)?;app.set_menu(menu)?;
+            menu.append(&submenu)?;
+            let links=tauri::menu::SubmenuBuilder::with_id(app,"portal-menu","网页版")
+                .item(&tauri::menu::MenuItem::with_id(app,"openBrowser","在浏览器中打开",false,None::<&str>)?)
+                .item(&tauri::menu::MenuItem::with_id(app,"openSafari","用 Safari 打开",false,None::<&str>)?).build()?;
+            menu.append(&links)?;app.set_menu(menu)?;
+            #[cfg(feature="m1-test")]
+            if portal_test::enabled(){portal_test::control(app.handle().clone());}
             app.on_menu_event(|app,event|{
+                if matches!(event.id().as_ref(),"openBrowser"|"openSafari"){
+                    let _=app.state::<Arc<portal::Portal>>().local(event.id().as_ref());return
+                }
                 let page=match event.id().as_ref(){"page-agent"=>Some("agent"),"page-exchanges"=>Some("exchanges"),"page-assets"=>Some("assets"),"page-settings"=>Some("settings"),_=>None};
                 if let (Some(page),Some(shell))=(page,app.get_webview("shell")){let _=shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:navigate',{{detail:{}}}))",serde_json::to_string(page).unwrap()));}
             });
@@ -331,10 +366,17 @@ fn main() {
             thread::spawn(move||{if let Err(error)=launch(handle.clone(),state.clone(),data.clone(),resources){if !state.stopping.load(Ordering::SeqCst){show_error(&handle,&error,&data.join("logs"));if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}}}});
             Ok(())
         }).on_window_event(|window,event|{
-            if matches!(event,tauri::WindowEvent::CloseRequested{..}) && window.label()=="shell"{window.app_handle().exit(0);}
+            if let tauri::WindowEvent::CloseRequested{api,..}=event{
+                if window.label()=="shell"{api.prevent_close();let _=window.hide();}
+            }
             if matches!(event,tauri::WindowEvent::Resized(_)){trading::resize(window.app_handle());}
         }).build(tauri::generate_context!()).expect("无法初始化桌面应用");
-    app.run(|handle,event|{if matches!(event,RunEvent::ExitRequested{..}|RunEvent::Exit){if let Some(state)=handle.try_state::<Arc<DesktopState>>(){stop(state.inner());}if let Some(broker)=handle.try_state::<Arc<trading::Broker>>(){broker.stop();}}});
+    app.run(|handle,event|{
+        if matches!(event,RunEvent::Reopen{..}){portal::show(handle);}
+        if matches!(event,RunEvent::ExitRequested{..}|RunEvent::Exit){if let Some(state)=handle.try_state::<Arc<DesktopState>>(){state.stopping.store(true,Ordering::SeqCst);
+            if let Some(gateway)=handle.try_state::<Arc<portal::Portal>>(){gateway.stop();}
+            stop(state.inner());
+        }if let Some(broker)=handle.try_state::<Arc<trading::Broker>>(){broker.stop();}}});
 }
 
 #[cfg(test)]

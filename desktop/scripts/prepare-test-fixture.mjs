@@ -41,5 +41,9 @@ if(symbols.includes('SecItem'))throw Error('合成助手引用钥匙串');
 const entry=path.join(shared,'packages/core/test/broker-fixture.ts');
 const src=await readFile(entry,'utf8'),needle="process.env.M1_TEST_HELPER??'__TEST_HELPER__'";
 pos(src,needle);
-await build({stdin:{contents:src.replace(needle,JSON.stringify(helper)),loader:'ts',resolveDir:path.dirname(entry)},outfile:fixtureBroker,bundle:true,platform:'node',format:'esm',target:'node24',packages:'external'});
+pos(src,'void respond(service,req)');
+pos(src,"if(input.alias==='凭据错误')");
+await build({stdin:{contents:("import {appendFileSync} from 'node:fs';\n"+src.replace(needle,JSON.stringify(helper))
+  .replace("if(input.alias==='凭据错误')","if(new URL(url).pathname==='/api/v3/account')appendFileSync(path.join(data,'runtime/account-count'),Date.now()+'\\n');if(input.alias==='凭据错误')")
+  .replace("void respond(service,req)", "if(req.method==='refresh')appendFileSync(path.join(data,'runtime/refresh-count'),Date.now()+'\\n');void respond(service,req)")),loader:'ts',resolveDir:path.dirname(entry)},outfile:fixtureBroker,bundle:true,platform:'node',format:'esm',target:'node24',packages:'external'});
 console.log('synthetic fixture compiled; collect only; no SecItem imports');

@@ -1,0 +1,380 @@
+use crate::{trading::Broker, DesktopState};
+use serde_json::{json, Value};
+use std::{
+    collections::{HashMap, HashSet},
+    io::{BufRead, BufReader, Write},
+    os::unix::process::CommandExt,
+    path::Path,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{Arc, Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+use tauri::{AppHandle, Manager};
+
+pub fn contract() -> &'static Value {
+    static LIST: OnceLock<Value> = OnceLock::new();
+    LIST.get_or_init(|| {
+        serde_json::from_str(include_str!(
+            "../../node_modules/@trading-agent/trading-core/packages/core/src/entrances.json"
+        ))
+        .expect("invalid entrances")
+    })
+}
+const PORT: u16 = if cfg!(feature = "m1-test") {
+    3190
+} else {
+    3090
+};
+fn random() -> String {
+    let mut b = [0u8; 32];
+    unsafe { libc::arc4random_buf(b.as_mut_ptr().cast(), b.len()) }
+    b.iter().map(|v| format!("{v:02x}")).collect()
+}
+
+#[derive(Default)]
+struct Login {
+    codes: HashMap<String, Instant>,
+    sessions: HashSet<String>,
+}
+impl Login {
+    fn issue(&mut self, now: Instant) -> String {
+        self.codes.retain(|_, end| *end > now);
+        let code = random();
+        self.codes
+            .insert(code.clone(), now + Duration::from_secs(60));
+        code
+    }
+    fn exchange(&mut self, code: &str, now: Instant) -> Option<String> {
+        if self.codes.remove(code)? <= now {
+            return None;
+        }
+        let token = random();
+        self.sessions.insert(token.clone());
+        Some(token)
+    }
+}
+pub struct Portal {
+    child: Mutex<Option<Child>>,
+    input: Mutex<Option<ChildStdin>>,
+    login: Mutex<Login>,
+    state: Mutex<String>,
+}
+impl Portal {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            child: Mutex::new(None),
+            input: Mutex::new(None),
+            login: Mutex::default(),
+            state: Mutex::new("starting".into()),
+        })
+    }
+    fn notify(&self, app: &AppHandle, state: &str) {
+        *self.state.lock().unwrap() = state.into();
+        for (id, title) in [
+            ("openBrowser", "在浏览器中打开"),
+            ("openSafari", "用 Safari 打开"),
+        ] {
+            if let Some(menu) = app.menu().and_then(|menu| menu.get("portal-menu")) {
+                if let Some(item) = menu.as_submenu().and_then(|s| s.get(id)) {
+                    if let Some(item) = item.as_menuitem() {
+                        let _ = item.set_enabled(state == "ready");
+                        let _ = item.set_text(if state == "busy" && id == "openBrowser" {
+                            "网页入口不可用：端口被占用"
+                        } else {
+                            title
+                        });
+                    }
+                }
+            }
+        }
+        for label in ["shell", "automation"] {
+            if let Some(shell) = app.get_webview(label) {
+                let _ = shell.eval("window.dispatchEvent(new Event('trading:portal'))");
+            }
+        }
+    }
+    pub fn start(self: &Arc<Self>, app: &AppHandle, resources: &Path, data: &Path, port: u16) {
+        let mut slot = self.child.lock().unwrap();
+        if app
+            .state::<Arc<DesktopState>>()
+            .stopping
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return;
+        }
+        let Ok(mut child) = Command::new(resources.join("runtime/node/bin/node"))
+            .arg(resources.join("runtime/web/server.mjs"))
+            .arg(PORT.to_string())
+            .arg(port.to_string())
+            .env_clear()
+            .current_dir(data.join("tmp"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+        else {
+            drop(slot);
+            self.notify(app, "offline");
+            return;
+        };
+        *self.input.lock().unwrap() = child.stdin.take();
+        let output = child.stdout.take().unwrap();
+        *slot = Some(child);
+        let host = app.clone();
+        let portal = self.clone();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                let Ok(line) = line else { break };
+                let Ok(req) = serde_json::from_str::<Value>(&line) else {
+                    break;
+                };
+                if let Some(state) = req["state"].as_str() {
+                    portal.notify(&host, state);
+                    continue;
+                }
+                let app = host.clone();
+                let entry = portal.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    let (status, body) = entry.handle(&app, &req);
+                    entry.send(json!({"id":req["id"],"status":status,"body":body}));
+                });
+            }
+            if portal.state.lock().unwrap().as_str() == "ready" {
+                portal.notify(&host, "offline")
+            }
+        });
+    }
+    fn send(&self, value: Value) {
+        if let Some(input) = self.input.lock().unwrap().as_mut() {
+            let _ = writeln!(input, "{value}");
+        }
+    }
+    pub fn stop(&self) {
+        let mut slot = self.child.lock().unwrap();
+        *self.state.lock().unwrap() = "offline".into();
+        *self.login.lock().unwrap() = Login::default();
+        if let Some(mut child) = slot.take() {
+            if !matches!(child.try_wait(), Ok(Some(_))) {
+                crate::terminate_tree(child)
+            }
+        }
+        self.input.lock().unwrap().take();
+    }
+    pub(crate) fn issue(&self) -> Result<String, String> {
+        if *self.state.lock().unwrap() != "ready" {
+            return Err("网页版暂不可用".into());
+        }
+        Ok(self.login.lock().unwrap().issue(Instant::now()))
+    }
+    pub fn local(&self, action: &str) -> Result<Value, String> {
+        if action == "status" {
+            return Ok(json!(self.state.lock().unwrap().clone()));
+        }
+        if !matches!(action, "openBrowser" | "openSafari") {
+            return Err("不支持的操作".into());
+        }
+        let code = self.issue()?;
+        #[cfg(feature = "m1-test")]
+        {
+            let _ = code;
+            return Err("测试版仅允许隔离浏览器".into());
+        }
+        #[cfg(not(feature = "m1-test"))]
+        {
+            extern "C" {
+                fn moneyagent_open(link: *const std::ffi::c_char, safari: bool) -> bool;
+            }
+            let url = std::ffi::CString::new(format!("http://127.0.0.1:{PORT}/#{code}")).unwrap();
+            if unsafe { moneyagent_open(url.as_ptr(), action == "openSafari") } {
+                Ok(Value::Null)
+            } else {
+                Err("无法打开浏览器".into())
+            }
+        }
+    }
+    fn handle(&self, app: &AppHandle, r: &Value) -> (u16, Value) {
+        let data = &r["data"];
+        let denied = (403, Value::Null);
+        if data.to_string().len() > 16384 {
+            return (413, Value::Null);
+        }
+        let route = r["route"].as_str().unwrap_or("");
+        if route == "login" {
+            let token = self
+                .login
+                .lock()
+                .unwrap()
+                .exchange(data["code"].as_str().unwrap_or(""), Instant::now());
+            return match token {
+                Some(token) => (200, json!({"token":token})),
+                None => (401, Value::Null),
+            };
+        }
+        if !self
+            .login
+            .lock()
+            .unwrap()
+            .sessions
+            .contains(r["auth"].as_str().unwrap_or(""))
+        {
+            return (401, Value::Null);
+        }
+        let result = match route {
+            "events" => return (200, Value::Null),
+            "bootstrap" => {
+                return (
+                    200,
+                    json!({"agent":app.state::<Arc<DesktopState>>().bootstrap_url.lock().unwrap().as_ref().map(|u|u.as_str())}),
+                )
+            }
+            "trading" => {
+                let m = data["method"].as_str().unwrap_or("");
+                if contract()["methods"][m] != "direct" {
+                    return denied;
+                }
+                let Some(args) = data["args"].as_array() else {
+                    return denied;
+                };
+                let id = |v: &Value| {
+                    v.as_str().is_some_and(|s| {
+                        s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                    })
+                };
+                let valid = match m {
+                    "view" => args.is_empty(),
+                    "refresh" => {
+                        matches!(data["source"].as_str(), Some("manual" | "timer"))
+                            && (args.is_empty() || args.len() == 1 && id(&args[0]))
+                    }
+                    "disconnect" => args.len() == 1 && id(&args[0]),
+                    _ => false,
+                };
+                if !valid {
+                    return denied;
+                }
+                // Only host-generated IDs reach the shared Broker.
+                broker_request(
+                    app,
+                    json!({"id":r["id"],"method":m,"args":args,"source":data["source"]}),
+                )
+            }
+            "action" => {
+                if !contract()["actions"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&data["name"])
+                {
+                    return denied;
+                }
+                match data["name"].as_str() {
+                    Some("connect" | "replace") => {
+                        let e = &data["entry"];
+                        if !matches!(e["venue"].as_str(), Some("binance" | "okx" | "hyperliquid"))
+                            || !matches!(e["environment"].as_str(), Some("test" | "live"))
+                        {
+                            return denied;
+                        }
+                        let replace = e["replace"].as_str().unwrap_or("");
+                        if (data["name"] == "replace") != (!replace.is_empty())
+                            || !replace.is_empty()
+                                && (replace.len() != 36
+                                    || !replace.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+                        {
+                            return denied;
+                        }
+                        let entry = json!({"venue":e["venue"],"environment":e["environment"],"replace":replace});
+                        show(app);
+                        let Some(shell) = app.get_webview("shell") else {
+                            return denied;
+                        };
+                        shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:connect',{{detail:{entry}}}))")).map(|_|Value::Null).map_err(|_|"无法打开客户端".to_owned())
+                    }
+                    Some(action) => self.local(action),
+                    None => return denied,
+                }
+            }
+            _ => return denied,
+        };
+        (
+            200,
+            match result {
+                Ok(v) => json!({"result":v}),
+                Err(e) => json!({"error":e}),
+            },
+        )
+    }
+}
+pub fn show(app: &AppHandle) {
+    if let Some(shell) = app.get_window("shell") {
+        let _ = shell.show();
+        let _ = shell.unminimize();
+        let _ = shell.set_focus();
+    }
+}
+pub fn broker_request(app: &AppHandle, request: Value) -> Result<Value, String> {
+    let changed = matches!(request["method"].as_str(), Some("save" | "disconnect"));
+    let result = app.state::<Arc<Broker>>().request(request);
+    if changed && result.is_ok() {
+        app.state::<Arc<Portal>>().send(json!({"event":"update"}));
+        for label in ["shell", "automation"] {
+            if let Some(shell) = app.get_webview(label) {
+                let _ = shell.eval("window.dispatchEvent(new Event('trading:updated'))");
+            }
+        }
+    }
+    result
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn login_one_use_and_expiry() {
+        let mut login = Login::default();
+        let now = Instant::now();
+        let first = login.issue(now);
+        let second = login.issue(now);
+        assert_ne!(first, second);
+        assert!(login.exchange("forged", now).is_none());
+        assert!(login
+            .exchange(&first, now + Duration::from_secs(59))
+            .is_some());
+        assert!(login.exchange(&first, now).is_none());
+        assert!(login
+            .exchange(&second, now + Duration::from_secs(60))
+            .is_none());
+        assert!(Login::default().sessions.is_empty());
+    }
+}
+
+// One monotonic schedule independent of renderer throttling. Views decide
+// foreground/background eligibility and send a normal timer request.
+pub fn start_clock(app: AppHandle, state: Arc<DesktopState>) {
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let mut next = 1;
+        loop {
+            std::thread::sleep(
+                (start + Duration::from_secs(30 * next)).saturating_duration_since(Instant::now()),
+            );
+            if state.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let slot = (start.elapsed().as_secs() / 30).max(next);
+            next = slot + 1;
+            let mode = if slot % 4 == 0 {
+                "background"
+            } else {
+                "foreground"
+            };
+            #[cfg(feature="m1-test")]
+            crate::portal_test::TICKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            app.state::<Arc<Portal>>().send(json!({"event":mode}));
+            if let Some(shell) = app.get_webview("shell") {
+                let _ = shell.eval(format!(
+                    "window.dispatchEvent(new CustomEvent('trading:tick',{{detail:'{mode}'}}))"
+                ));
+            }
+        }
+    });
+}

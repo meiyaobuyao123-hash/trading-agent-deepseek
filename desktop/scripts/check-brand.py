@@ -34,9 +34,9 @@ def inventory(directory):
     return files
 
 
-def verify_exchange_helper():
+def verify_exchange_helper(current_runtime=None):
     path = 'trading/node_modules/@trading-agent/trading-core/dist/exchange-helper'
-    previous, current = ref.parent / path, bundle.parent / path
+    previous, current = ref.parent / path, (current_runtime or bundle.parent) / path
     for file in (previous, current):
         assert file.is_file() and file.resolve() == file and os.access(file, os.X_OK), file
     assert digest(previous) == 'a0d022795cebad9fce16f2f0c5366e7f262c9655f53f1ddd7f6345265ac62978'
@@ -48,6 +48,9 @@ def verify():
     verify_exchange_helper()
     old = inventory(ref)
     new = inventory(bundle)
+    task18=inventory(DESKTOP/'dist/0.2.3/MoneyAgent.app/Contents/Resources/runtime/harness')
+    assert len(task18)==43469 and new==task18,'Harness 与 0.2.3 不一致'
+    print('0.2.3 Harness identical',len(new))
     assert len(old) == 43466
     assert not old.keys()-new.keys(), '缺少原有路径'
     assert new.keys()-old.keys() == extra, '新增项不匹配'
@@ -76,7 +79,7 @@ def verify():
     assert 'scripts' not in json.loads((bundle/'trading/brand/package.json').read_bytes())
     info=plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
     assert info['CFBundleIdentifier']+'.test'==TEST_ID
-    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.2.3'
+    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.2.4'
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
     assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'

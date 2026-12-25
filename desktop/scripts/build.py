@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """只在 desktop/ 中准备依赖和构建产物，不使用既有 Harness 部署。"""
+import importlib
+import tempfile
+from parity import check as parity
 import argparse
 import hashlib
 import json
@@ -116,22 +119,57 @@ def build_exchange_helper(env, trading):
          helper_package / 'native/exchange-helper.swift', '-o', helper_package / 'dist/exchange-helper',
          '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist',
          '-Xlinker', helper_info], env)
+    importlib.import_module('check-brand').verify_exchange_helper(trading.parent)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--prepare-only', action='store_true')
+    parser.add_argument('--cached', action='store_true',help='复用已准备好的本地依赖，仍执行一致性与完整资源核对')
+    parser.add_argument('--check-only',action='store_true')
+    parser.add_argument('--app-only',action='store_true',help='执行正式产物校验，不生成磁盘映像')
+    parser.add_argument('--negative-method',action='store_true',help='在临时副本去掉 refresh，必须失败')
     arguments = parser.parse_args()
     if platform.system() != 'Darwin' or platform.machine() != 'arm64':
         raise SystemExit('本脚本仅支持 Apple 芯片 macOS。')
     env = environment()
-    node = prepare(env)
+    resources=BUILD/'resources'
+    if arguments.negative_method:
+        with tempfile.TemporaryDirectory(dir=BUILD) as temporary:
+            web=Path(temporary)/'web'
+            shutil.copytree(resources/'web',web)
+            manifest=web/'entrances.json'
+            obj=json.loads(manifest.read_bytes())
+            del obj['methods']['refresh']
+            manifest.write_text(json.dumps(obj))
+            parity(resources,web)
+        raise SystemExit('反例没有被检测到')
+    if arguments.check_only:
+        parity(resources)
+        return
+    if arguments.cached:
+        spec=json.loads((ROOT/'runtime/node-version.json').read_bytes())
+        node=BUILD/('node-v'+spec['version']+'-'+spec['platform'])/'bin/node'
+        env.update(CARGO_NET_OFFLINE='true',PATH=str(node.parent)+os.pathsep+env['PATH'])
+        if node.read_bytes()!=(resources/'node/bin/node').read_bytes():raise SystemExit('Node 不一致')
+        run([node,ROOT/'scripts/frontend.mjs'],env)
+        build_exchange_helper(env,resources/'trading')
+    else:
+        node = prepare(env)
+    parity(resources)
     if arguments.prepare_only:
         return
     run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'build', '--target', 'aarch64-apple-darwin', '--bundles', 'app', '--no-sign', '--no-binary-patching', '--ci', '--', '--locked'], env)
     config = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_text())
     app_name = config['productName']
     app = ROOT / 'target/aarch64-apple-darwin/release/bundle/macos' / (app_name + '.app')
+    importlib.import_module('check-brand').verify()
+    parity(app/'Contents/Resources/runtime')
+    binary=(app/'Contents/MacOS/deepseek-harness-desktop').read_bytes()
+    if any(flag in binary for flag in (b'--m1-test-data',b'--m1-test-broker',b'DSH_TEST_PIPE')):
+        raise SystemExit('发行包含测试入口')
+    if arguments.app_only:
+        return
     output = ROOT / 'dist'
     output.mkdir(exist_ok=True)
     dmg = output / (app_name + '_' + config['version'] + '_aarch64.dmg')

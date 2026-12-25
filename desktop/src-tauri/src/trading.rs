@@ -2,7 +2,24 @@ use std::{collections::HashMap, io::{BufRead,BufReader,Write},path::{Path,PathBu
 use serde_json::Value;
 use tauri::{Manager,Webview};
 
+type SharedResult=Arc<std::sync::OnceLock<Result<Value,String>>>;
+#[derive(Default)]
+struct Refreshes(Mutex<HashMap<String,(std::time::Instant,SharedResult)>>);
+impl Refreshes {
+    fn run(&self,key:String,timer:bool,run:impl FnOnce()->Result<Value,String>)->Result<Value,String>{
+        let current={
+            let mut entries=self.0.lock().unwrap();
+            entries.retain(|_,(at,cell)|cell.get().is_none() || at.elapsed()<Duration::from_secs(25));
+            if entries.get(&key).is_some_and(|(_,cell)|cell.get().is_some_and(|r|!timer || r.is_err())){
+                entries.remove(&key);
+            }
+            entries.entry(key).or_insert_with(||(std::time::Instant::now(),SharedResult::default())).1.clone()
+        };
+        current.get_or_init(run).clone()
+    }
+}
 pub struct Broker {
+    refreshes:Refreshes,
     child:Mutex<Option<Child>>, stdin:Mutex<Option<ChildStdin>>,
     pending:Mutex<HashMap<String,mpsc::Sender<Value>>>,
 }
@@ -18,7 +35,7 @@ impl Broker {
             .current_dir(data.join("workspace")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0)
             .spawn().map_err(|_|"无法启动交易所只读服务".to_string())?;
         let input=child.stdin.take();let output=child.stdout.take().ok_or("连接服务管道不可用")?;
-        let broker=Arc::new(Self{child:Mutex::new(Some(child)),stdin:Mutex::new(input),pending:Mutex::new(HashMap::new())});
+        let broker=Arc::new(Self{refreshes:Refreshes::default(),child:Mutex::new(Some(child)),stdin:Mutex::new(input),pending:Mutex::new(HashMap::new())});
         let reader=broker.clone();
         std::thread::spawn(move||{
             for line in BufReader::new(output).lines(){
@@ -33,11 +50,23 @@ impl Broker {
         });
         Ok(broker)
     }
-    fn request(&self,request:Value)->Result<Value,String>{
+    pub fn request(&self,mut request:Value)->Result<Value,String>{
+        if request.to_string().len()>16384{return Err("请求过长".into())}
+        let timer=request["source"]=="timer";
+        if request["method"]!="refresh" {if let Some(obj)=request.as_object_mut(){obj.remove("source");}}
+        if request["method"]=="refresh"{
+            return self.refreshes.run(request["args"].to_string(),timer,||self.dispatch(request))
+        }
+        let changed=matches!(request["method"].as_str(),Some("save"|"disconnect"));
+        let result=self.dispatch(request);
+        if changed {self.refreshes.0.lock().unwrap().clear();}
+        result
+    }
+    fn dispatch(&self,request:Value)->Result<Value,String>{
         let id=request.get("id").and_then(Value::as_str).ok_or("请求无效")?.to_owned();
         if id.len()!=36 || !id.bytes().all(|x|x.is_ascii_hexdigit()||x==b'-'){return Err("请求无效".into());}
         let method=request.get("method").and_then(Value::as_str).ok_or("操作无效")?;
-        if !["view","validate","save","cancel","disconnect","refresh"].contains(&method){return Err("不接受此连接操作".into());}
+        if crate::portal::contract()["methods"].get(method).is_none(){return Err("不接受此连接操作".into());}
         let args=request.get("args").and_then(Value::as_array).ok_or("参数无效")?;if args.len()>1{return Err("参数无效".into());}
         let (sender,receiver)=mpsc::channel();self.pending.lock().unwrap().insert(id.clone(),sender);
         let bytes=serde_json::to_vec(&request).map_err(|_|"请求无效")?;
@@ -63,9 +92,14 @@ fn local(webview:&Webview)->Result<(),String>{
     Ok(())
 }
 #[tauri::command]
-pub async fn trading(webview:Webview,request:Value,state:tauri::State<'_,Arc<Broker>>)->Result<Value,String>{
-    local(&webview)?;let broker=state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move||broker.request(request)).await.map_err(|_|"连接服务异常")?
+pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
+    local(&webview)?;let app=webview.app_handle().clone();
+    tauri::async_runtime::spawn_blocking(move||{
+        if let Some(action)=request.get("portal").and_then(Value::as_str){
+            return app.state::<Arc<crate::portal::Portal>>().local(action);
+        }
+        crate::portal::broker_request(&app,request)
+    }).await.map_err(|_|"连接服务异常")?
 }
 #[derive(Clone, Copy, Debug, serde::Deserialize, PartialEq)]
 pub struct AgentRect { x:f64, y:f64, width:f64, height:f64 }
@@ -518,4 +552,31 @@ try{
         assert!(output.status.success());assert_eq!(result["ok"],true);
     }
 
+}
+
+#[cfg(test)]
+mod entrance_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize,Ordering};
+    #[test]
+    fn simultaneous_then_timer_then_manual() {
+        let cache=Refreshes::default();
+        let calls=AtomicUsize::new(0);
+        let run=||{
+            let v=calls.fetch_add(1,Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(50));
+            Ok(Value::from(v))
+        };
+        std::thread::scope(|s|{
+            let wait=s.spawn(||cache.run("all".into(),true,run));
+            assert_eq!(cache.run("all".into(),true,run),Ok(Value::from(0)));
+            assert_eq!(wait.join().unwrap(),Ok(Value::from(0)));
+        });
+        assert_eq!(cache.run("all".into(),true,run),Ok(Value::from(0)));
+        assert_eq!(cache.run("all".into(),false,run),Ok(Value::from(1)));
+        assert_eq!(cache.run("other".into(),true,run),Ok(Value::from(2)));
+        cache.0.lock().unwrap().get_mut("all").unwrap().0-=Duration::from_secs(25);
+        assert_eq!(cache.run("all".into(),true,run),Ok(Value::from(3)));
+        assert_eq!(calls.load(Ordering::SeqCst),4);
+    }
 }

@@ -1,9 +1,21 @@
-# MoneyAgent 0.2.3
+# MoneyAgent 0.2.4
+
+## 在本机浏览器打开
+
+运行客户端，在“网页版”菜单点“在浏览器中打开”或“用 Safari 打开”，也可以到“设置 → 网页版”点“打开”。首次登录链接只用一次，60 秒有效。请勿复制或分享。浏览器标签为 MoneyAgent。浏览器与客户端共用会话和只读账户，网页请求连接或更换 Key 时请回到客户端完成录入。更换前须确认断开原连接。
+
+关闭窗口只隐藏应用，点击 Dock 图标恢复。⌘Q 会让网页停止显示数据。重启后从菜单重新打开。看到端口占用提示时客户端仍能使用，请勿向占用该端口的其他程序提供数据。正式端口 3090，测试端口 3190，仅监听本机。旧 3080 网页版独立。
+
+## 构建与测试
+
+需在 dist 下保留 0.2.2-task15 的旧名应用和 0.2.3 的 MoneyAgent.app 作为只读基线。缺少对照包或比对失败会阻止打包。已准备好锁定依赖的本机可以执行 `python3 -B scripts/build.py --cached --app-only` 构建并校验应用，省略 `--app-only` 才制作磁盘映像。双入口验证使用独立测试包和全新的合成目录。构建后在 desktop 下运行 `DSH_UI_SEPARATE_TARGET=1 python3 -B scripts/test-portal.py`。具体构建步骤和条件见总仓库任务 2 报告。
+
+## 运行组件
 
 个人交易研究助手，基于 DeepSeek Harness。应用标识保持 `com.wenruiwei.tradingagent.deepseek`，测试版 `MoneyAgent Test` 沿用独立的 .test 标识。
 当前壳层固定浅色。新图标和名称通过打包配置、官方槽位和语言扩展实现。独立部署的 3080 网页未改动。内页浏览器标题和服务就绪检查仍用 DeepSeek Harness。
 
-从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.2.3_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。先由用户退出并手动移走旧 App，再安装新 App。不要同时启动两个版本，勿删除数据目录或钥匙串。
+从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.2.4_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。先由用户退出并手动移走旧 App，再安装新 App。不要同时启动两个版本，勿删除数据目录或钥匙串。
 
 品牌复核按顺序运行 `python3 -B scripts/check-brand.py`、`python3 -B scripts/test-brand.py --brand`、`python3 -B scripts/test-isolation.py` 和 `python3 -B scripts/test-upgrade.py`。须先构建独立 m1-test 包和合成助手。本轮使用 `DSH_UI_SEPARATE_TARGET=1` 和 `target/ui-review`。旧版 `--baseline` 只能在保留改名前的隔离测试包和相配的合成助手时运行，切勿替换为正式版。
 
@@ -67,7 +79,7 @@ dist/DeepSeek Trading Agent_0.1.0_aarch64.dmg
 
 模型 API Key 由使用者自行在原版界面的“设置 → 模型”填写。构建和验证不填写、读取或导入任何模型凭据。启动适配器在开放网页前，调用官方 `ctx.workspaceRegistry.initializeDefault(resolveDirectory)`，将默认工作区初始化为下面数据目录中的 `workspace/`；重启时复用官方持久化的默认工作区标记，不触发系统 Documents 目录的默认策略。没有改写 HOME，也没有修改 Harness 包源码或安全配置。
 
-关闭主窗口或使用“退出”结束 App。App 会请求 Harness 正常退出，并清理自己创建的进程组及其子进程；超过宽限期仍未结束的自有进程会被强制清理。操作系统文件锁保证只运行一个实例。不要手工删除仍在使用的数据目录。
+关闭主窗口会隐藏它，使用“退出”结束 App。App 会请求 Harness 正常退出，并清理自己创建的进程组及其子进程；超过宽限期仍未结束的自有进程会被强制清理。操作系统文件锁保证只运行一个实例。不要手工删除仍在使用的数据目录。
 
 ## 应用身份与数据
 
@@ -107,7 +119,7 @@ WebView 使用非持久化浏览器存储；设置的持久化由 Harness 的文
 - 此前原版 App 约 839 MiB；本次M1内容约918 MiB、DMG约594 MiB，后续需要瘦身（裁剪依赖等），本次不处理。
 - 早期测试版曾沿用 Harness 的 Documents 默认工作区策略。修正后会拒绝继续使用这种异常默认登记，不会自动迁移或清理外部目录；本次已按用户授权清除客户端自身的测试数据，完成全新安装与重启验证。
 - 这是原版网页界面的桌面入口，尚未开发交易能力。不要在验证中发送模型请求。
-- 普通关闭窗口或退出会清理后端；强制终止整个操作系统、断电等情况无法执行完整的退出回调。
+- 正常退出会清理后端，关闭窗口继续提供服务；强制终止整个操作系统、断电等情况无法执行完整的退出回调。
 
 ## 验证记录（2026-11-20）
 

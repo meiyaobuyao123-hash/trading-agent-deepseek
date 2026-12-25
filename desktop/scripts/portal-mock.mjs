@@ -1,0 +1,33 @@
+// Isolated dual-client runs only. No live provider traffic, even on fallback.
+import net from 'node:net';
+import tls from 'node:tls';
+import dgram from 'node:dgram';
+import {syncBuiltinESMExports} from 'node:module';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+if(!/\.deepseek\.test\/run-[a-f0-9]{32}\/workspace$/.test(process.cwd()))process.exit(64);
+const signal=(name,value)=>writeFileSync(join(process.cwd(),'../runtime',name),JSON.stringify(value));
+function blocked(){signal('unexpected-egress',true);throw Error('no upstream')}
+net.Socket.prototype.connect=blocked;tls.connect=blocked;dgram.Socket.prototype.send=blocked;
+syncBuiltinESMExports();
+process.env.DEEPSEEK_API_KEY='offline-only-portal-no-value';
+const model='deepseek-v4-pro',answer='双端同步验收通过';
+globalThis.fetch=async(input,init={})=>{
+  const url=new URL(input.url??input);
+  if(url.pathname.endsWith('/messages')){
+    const body=JSON.parse(init.body);
+    if(body.tools?.length)signal('roster.json',body.tools.map(t=>t.name).sort());
+    const message={id:'msg_test',type:'message',role:'assistant',content:[],model,
+      stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0}};
+    const events=[{type:'message_start',message},
+      {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
+      {type:'content_block_delta',index:0,delta:{type:'text_delta',text:answer}},
+      {type:'content_block_stop',index:0},
+      {type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:5}},
+      {type:'message_stop'}];
+    return new Response(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''),
+      {headers:{'content-type':'text/event-stream'}});
+  }
+  if(/\/models\/?$/.test(url.pathname))return Response.json({object:'list',data:[{id:model,type:'model',object:'model',display_name:model,api_capabilities:{anthropic_messages:{}},context_window:1048576,max_output_tokens:8192}]});
+  return blocked();
+};

@@ -4,8 +4,14 @@ import {mkdir,readFile} from 'node:fs/promises';
 import {build} from 'esbuild';import {copyFile} from 'node:fs/promises';import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),test=process.argv.includes('--m1-test');
 await build({entryPoints:['frontend/main.ts'],outfile:'frontend/app.js',bundle:true,format:'esm',platform:'browser',target:'es2023',define:{__M1_TEST__:test?'true':'false'}});
+const web='.build/resources/web';
+await mkdir(join(web,'fonts'),{recursive:true});
+await build({entryPoints:['web/browser.ts'],outfile:join(web,'browser.js'),bundle:true,format:'esm',platform:'browser',target:'es2023'});
+for(const file of ['index.html','server.mjs'])await copyFile(join('web',file),join(web,file));
+await copyFile(require.resolve('@trading-agent/trading-core/entrances.json'),join(web,'entrances.json'));
 const style=require.resolve('@trading-agent/trading-core/style.css');
 await copyFile(style,'frontend/trading.css');
+await copyFile(style,join(web,'style.css'));
 await mkdir('frontend/fonts',{recursive:true});
 for(const [file,hash] of Object.entries({
   'Geist-Variable.woff2':'67bf41ef6cef0fc7d3e1e5abe1e04e1e1d4ba0792ae2da13658b72c1b6b7c2ef',
@@ -15,4 +21,5 @@ for(const [file,hash] of Object.entries({
   const from=join(dirname(style),'fonts',file);
   if(createHash('sha256').update(await readFile(from)).digest('hex')!==hash)throw Error('字体资源不匹配 '+file);
   await copyFile(from,join('frontend/fonts',file));
+  await copyFile(from,join(web,'fonts',file));
 }

@@ -1,29 +1,27 @@
 import {invoke} from '@tauri-apps/api/core';
-import {mountTradingShell} from '@trading-agent/trading-core/ui';
-import type {TradingBridge} from '@trading-agent/trading-core/types';
+import {mount,navigateAgent} from './shared';
 declare const __M1_TEST__: boolean;
 if(__M1_TEST__)await import('@wdio/tauri-plugin');
-const call=(method:string,args:unknown[])=>invoke<any>('trading',{request:{id:crypto.randomUUID(),method,args}});
-const bridge:Omit<TradingBridge,'appearance'>={view:()=>call('view',[]),validate:i=>call('validate',[i]),save:id=>call('save',[id]),cancel:()=>call('cancel',[]),disconnect:id=>call('disconnect',[id]),refresh:id=>call('refresh',id?[id]:[])};
+const invokePortal=(action:string)=>invoke<string>('trading',{request:{portal:action}});
 const byId=(id:string)=>document.getElementById(id)!;
-const pane=byId('agent-loading'), explain=byId('explain');
+const loadingPane=byId('agent-loading'), explain=byId('explain');
 explain.onclick=()=>{
   const details=byId('cause');
   details.hidden=!details.hidden;
   explain.setAttribute('aria-expanded',String(!details.hidden));
 };
-const host=window as any;
-host.agentStatus=(status:string)=>{
+const shellGlobals=window as any;
+shellGlobals.agentStatus=(status:string)=>{
   document.documentElement.dataset.harnessState=status;
-  pane.hidden=status==='ready';
+  loadingPane.hidden=status==='ready';
   if(status==='separate'){
     byId('heading').textContent='Harness 已在独立窗口打开';
     byId('message').textContent='';
     byId('spinner').hidden=true;
   }
 };
-host.showStartupError=(message:string,log:string)=>{
-  host.agentStatus('failed');
+shellGlobals.showStartupError=(message:string,log:string)=>{
+  shellGlobals.agentStatus('failed');
   byId('heading').textContent='Agent 没有启动成功';
   byId('message').textContent='聊天暂时不能用，其他页面不受影响。';
   byId('reason').textContent=message;
@@ -31,11 +29,13 @@ host.showStartupError=(message:string,log:string)=>{
   byId('spinner').hidden=true;
   explain.hidden=false;
 };
-if(!document.documentElement.dataset.harnessState)host.agentStatus('loading');
-mountTradingShell(byId('trading-shell'),bridge,{
-  productName:'MoneyAgent', agentPane:pane,
+if(!document.documentElement.dataset.harnessState)shellGlobals.agentStatus('loading');
+mount(request=>invoke('trading',{request}),{
+  status:()=>invokePortal('status'), open:async()=>{await invokePortal('openBrowser')}
+},{
+  agentPane:loadingPane,
   ...(__M1_TEST__ ? {bindConnectionDialog:(open:(button:HTMLElement)=>void)=>{
-    host.testConnectionDialog=()=>{
+    shellGlobals.testConnectionDialog=()=>{
       document.querySelector<HTMLButtonElement>('.tc-rail button[aria-label="交易所"]')!.click();
       requestAnimationFrame(()=>{
         const button=document.querySelector<HTMLButtonElement>('.tc-empty .tc-primary');
@@ -48,7 +48,7 @@ mountTradingShell(byId('trading-shell'),bridge,{
           void invoke('test_agent_status',{action:'dialog-visible'});
       },300);
     };
-    host.testCloseDialog=()=>{
+    shellGlobals.testCloseDialog=()=>{
       document.querySelector<HTMLButtonElement>('.tc-dialog button')?.click();
       setTimeout(()=>{
         if(!document.querySelector('.tc-dialog')){
@@ -59,11 +59,11 @@ mountTradingShell(byId('trading-shell'),bridge,{
     };
   }} : {}),
   onAgentLayout:(rect,visible)=>{
-    if(__M1_TEST__ && host.__TAURI_INTERNALS__.metadata.currentWebview.label==='automation')return;
+    if(__M1_TEST__ && shellGlobals.__TAURI_INTERNALS__.metadata.currentWebview.label==='automation')return;
     void invoke('agent_layout',{rect,visible}).catch(()=>{
-      // A resize can race a host resize. Report a fresh measurement on the next frame.
+      // A resize can race a shellGlobals resize. Report a fresh measurement on the next frame.
       requestAnimationFrame(()=>{
-        const element=pane.parentElement;
+        const element=loadingPane.parentElement;
         if(!element)return;
         const {x,y,width,height}=element.getBoundingClientRect();
         const shown=element.getAttribute('aria-hidden')==='false';
@@ -71,6 +71,6 @@ mountTradingShell(byId('trading-shell'),bridge,{
       });
     });
   },
-  openAgentSettings:()=>window.dispatchEvent(new CustomEvent('trading:navigate',{detail:'agent'})),
+  openAgentSettings:navigateAgent,
   openGuide:url=>void invoke('open_guide',{url})
 });

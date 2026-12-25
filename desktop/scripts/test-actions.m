@@ -20,14 +20,24 @@ static void finish(NSWindow *shell, NSString *dir, BOOL quit, int ticks) {
         return;
     }
     if (quit) {
+        [@"menu" writeToFile:[dir stringByAppendingPathComponent:@"quit-active"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
         NSEvent *key = [NSEvent keyEventWithType:NSEventTypeKeyDown
               location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand
               timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:shell.windowNumber
               context:nil characters:@"q" charactersIgnoringModifiers:@"q"
               isARepeat:NO keyCode:12];
-        if (![NSApp.mainMenu performKeyEquivalent:key]) return;
+        if (![NSApp.mainMenu performKeyEquivalent:key]){
+            [@"unhandled" writeToFile:[dir stringByAppendingPathComponent:@"quit-unhandled"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            return;
+        }
     } else {
         [shell performClose:nil];
+        later(^{
+            if(shell.visible)return;
+            [@"hidden" writeToFile:[dir stringByAppendingPathComponent:@"hidden"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            [shell makeKeyAndOrderFront:nil];
+            later(^{finish(shell,dir,YES,ticks-1);});
+        });
     }
 }
 static void captureBrand(NSWindow *shell, NSString *dir, int step);
@@ -355,4 +365,88 @@ int ui_probe(void *s, void *a, const char *dir, const char *cmd, double *edges) 
     if([[[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"] isEqual:@"Dark"])result|=2;
     if(!chat||chat.hiddenOrHasHiddenAncestor)result|=4;
     return result;
+}
+
+// A2.6. Only the test shell receives scripted controls; interrogate the
+// separate Harness view with public findString and native window coordinates.
+void portal_probe(void *s, const char *dir, const char *cmd) {
+    NSWindow *shell=(__bridge NSWindow *)s;
+    NSString *root=[NSString stringWithUTF8String:dir],*action=[NSString stringWithUTF8String:cmd];
+    static id activity=nil,keys=nil;
+    if([action isEqual:@"clock"]){
+        if(!activity) activity=[NSProcessInfo.processInfo beginActivityWithOptions:
+            NSActivityIdleDisplaySleepDisabled|NSActivityIdleSystemSleepDisabled|NSActivityUserInitiated
+            reason:@"MoneyAgent isolated foreground measurements"];
+        if(!keys) keys=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown|NSEventMaskKeyUp|NSEventMaskFlagsChanged
+             handler:^NSEvent *(NSEvent *event){return event.window==shell?nil:event;}];
+        shell.ignoresMouseEvents=YES;
+        shell.collectionBehavior=(shell.collectionBehavior & ~NSWindowCollectionBehaviorMoveToActiveSpace)
+            |NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
+        [shell setContentSize:NSMakeSize(960,640)];
+        shell.level=NSFloatingWindowLevel;
+        NSRect screen=(shell.screen?:NSScreen.mainScreen).visibleFrame;
+        [shell setFrameOrigin:NSMakePoint(NSMaxX(screen)-72,NSMinY(screen)+24-shell.frame.size.height)];
+        [shell orderFrontRegardless];
+        return;
+    }
+    if([action isEqual:@"close"]||[action isEqual:@"quit"]){
+        if(activity){[NSProcessInfo.processInfo endActivity:activity];activity=nil;}
+        if(keys){[NSEvent removeMonitor:keys];keys=nil;}
+        shell.ignoresMouseEvents=NO;
+    }
+    if([action isEqual:@"close"]){[shell performClose:nil];return;}
+    if([action isEqual:@"quit"]){
+        [@"ok" writeToFile:[root stringByAppendingPathComponent:@"continue"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [NSApp unhide:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+        [shell makeKeyAndOrderFront:nil];
+        // The dual-window driver does not run the legacy activate/hide/restore cycle.
+        later(^{finish(shell,root,YES,12);});return;
+    }
+    NSMutableArray *list=[NSMutableArray array];views(shell.contentView,list);
+    WKWebView *base=nil,*chat=nil;
+    for(WKWebView *v in list){
+        if([v.URL.scheme isEqual:@"tauri"]&&[v.URL.host isEqual:@"localhost"])base=v;
+        if([v.URL.scheme isEqual:@"http"]&&[v.URL.host isEqual:@"127.0.0.1"])chat=v;
+    }
+    if(!base||!chat)return;
+    if(!strcmp(cmd,"link")){
+        // 固定合成 URL，m1-test 的窗口回调只记目标，不启动系统浏览器。
+        [shell makeKeyAndOrderFront:nil];
+        [chat evaluateJavaScript:@"(()=>{const a=document.createElement('a');a.href='https://1.1.1.1/portal-link-test';a.target='_blank';a.rel='noopener';a.style='position:fixed;inset:40%;display:block;z-index:2147483647';a.textContent='合成链接';a.onclick=()=>setTimeout(()=>a.remove(),100);document.body.appendChild(a)})()"
+              completionHandler:^(id value,NSError *err){
+                 if(!err)later(^{clickInChat(shell,chat,.5,.5);});
+              }];
+        return;
+    }
+    if([action isEqual:@"welcome"]){
+        [shell makeFirstResponder:chat];clickInChat(shell,chat,0.5+212/chat.bounds.size.width,0.5-60/chat.bounds.size.height);
+        later(^{[chat findString:@"开始使用" withConfiguration:nil completionHandler:^(WKFindResult *r){
+             if(r.matchFound)clickInChat(shell,chat,0.5+152/chat.bounds.size.width,0.5+57/chat.bounds.size.height);
+        }];});return;
+    }
+    if([action isEqual:@"find"]){
+        [chat findString:@"双端同步验收" withConfiguration:nil completionHandler:^(WKFindResult *r){
+            saveResult(root,@"find.json",@{@"found":@(r.matchFound)});
+        }];return;
+    }
+    NSRect frame=[chat convertRect:chat.bounds toView:base];
+    if(base.flipped)frame.origin.y=base.bounds.size.height-NSMaxY(frame);
+    if([action isEqual:@"inspect"]){
+        NSArray *rect=@[@(NSMinX(frame)),@(base.bounds.size.height-NSMaxY(frame)),@(NSMaxX(frame)),@(base.bounds.size.height-NSMinY(frame))];
+        [base evaluateJavaScript:@"[innerWidth,innerHeight,document.querySelector('.tc-shell').innerText,document.querySelector('.tc-dialog')?.innerText??'',document.visibilityState]"
+          completionHandler:^(NSArray *values,NSError *error){
+            if(!error)saveResult(root,@"inspect.json",@{@"bounds":rect,@"shell":values,@"shown":@(!chat.hiddenOrHasHiddenAncestor),@"active":@(shell.visible&&NSApp.active)});
+        }];return;
+    }
+    for(NSString *page in @[@"agent",@"exchanges",@"assets",@"settings"]){
+        if([action isEqual:[@"snap-" stringByAppendingString:page]]){
+            snapshot(base,chat.hiddenOrHasHiddenAncestor?nil:chat,frame,[root stringByAppendingPathComponent:[action stringByAppendingString:@".png"]]);return;
+        }
+        if([action isEqual:page]){
+            [base evaluateJavaScript:[NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('trading:navigate',{detail:'%@'}))",page] completionHandler:nil];return;
+        }
+    }
+    NSDictionary *actions=@{@"next":@".tc-dialog footer .tc-primary",@"cancel":@".tc-dialog-heading button",@"cancelReplace":@".tc-dialog footer button:first-child",@"manual":@".tc-tools button",@"connect":@".tc-empty .tc-primary"};
+    if(actions[action])[base evaluateJavaScript:[NSString stringWithFormat:@"document.querySelector('%@')?.click()",actions[action]] completionHandler:nil];
 }
