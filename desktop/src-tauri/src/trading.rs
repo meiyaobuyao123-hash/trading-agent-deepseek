@@ -370,7 +370,7 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
         let home = PathBuf::from(std::env::var("HOME").unwrap());
         let text = profile(&data, &home, &node, &resources);
         fs::write(root.join("deepseek.sb"), &text).unwrap();
-        let runtime = desktop.join("target/aarch64-apple-darwin/release/bundle/macos/DeepSeek Trading Agent.app/Contents/Resources/runtime").canonicalize().unwrap();
+        let runtime = desktop.join("target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app/Contents/Resources/runtime").canonicalize().unwrap();
         let isolated = root.join("packaged");
         for name in HARNESS_DATA_DIRECTORIES { fs::create_dir_all(isolated.join(name)).unwrap(); }
         let bundled = profile(&isolated, &home, &runtime.join("node/bin/node"), &runtime.join("harness"));
@@ -379,6 +379,10 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
             let old = desktop.join("dist/0.2.0/DeepSeek Trading Agent.app/Contents/Resources/runtime").canonicalize().unwrap();
             let previous = profile(&isolated, &home, &old.join("node/bin/node"), &old.join("harness"));
             fs::write(root.join("previous.sb"), previous).unwrap();
+            // Run the same profile with the fixed 0.2.2 reference resources.
+            let reference = desktop.join("dist/0.2.2-task15/DeepSeek Trading Agent.app/Contents/Resources/runtime").canonicalize().unwrap();
+            let before = profile(&isolated, &home, &reference.join("node/bin/node"), &reference.join("harness"));
+            fs::write(root.join("reference.sb"), before).unwrap();
         }
         fs::write(root.join("fixture.json"), serde_json::to_vec_pretty(&serde_json::json!({"data":data,"node":node,"resources":resources})).unwrap()).unwrap();
     }
@@ -485,7 +489,7 @@ print(json.dumps(results))"#;
         use std::fs;
         let home = PathBuf::from(std::env::var("HOME").unwrap());
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
-        let resources = root.join("target/aarch64-apple-darwin/release/bundle/macos/DeepSeek Trading Agent.app/Contents/Resources/runtime/harness").canonicalize().unwrap();
+        let resources = root.join("target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app/Contents/Resources/runtime/harness").canonicalize().unwrap();
         let node = resources.parent().unwrap().join("node/bin/node").canonicalize().unwrap();
         let data = crate::test_isolation::fixture("pty").join("data");
         assert!(!data.exists());

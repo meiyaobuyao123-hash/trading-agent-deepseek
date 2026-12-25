@@ -6,7 +6,7 @@ import subprocess
 from test_paths import DESKTOP, NODE, checked_run
 
 KNOWN=set(Path(__file__).with_name('web-entries.txt').read_text().splitlines())
-DISABLED=set('preset-standard preset-ptc preset-minimal preset-cordis preset-chat ui-cua cua-runtime mcp-manager mcp-account ui-connector-account remote-connection device-hub ui-device-info creation-recommendations client-ui-creation-recommendations plugin-recommendations client-ui-plugin-recommendations action-cards client-ui-action-cards deepseek-chat-import session-log-deepseek ui-settings-session-log session-telemetry-otel desktop-product-telemetry product-analytics'.split())
+DISABLED=set('ui-brand-official preset-standard preset-ptc preset-minimal preset-cordis preset-chat ui-cua cua-runtime mcp-manager mcp-account ui-connector-account remote-connection device-hub ui-device-info creation-recommendations client-ui-creation-recommendations plugin-recommendations client-ui-plugin-recommendations action-cards client-ui-action-cards deepseek-chat-import session-log-deepseek ui-settings-session-log session-telemetry-otel desktop-product-telemetry product-analytics'.split())
 def check(source):
     stack={}
     paths=set()
@@ -29,6 +29,8 @@ def check(source):
         assert re.search('^    enabled: false$',rows[item],re.M),item
     assert re.search('^    default: trading$',rows['agent-preset-registry'],re.M)
     assert [k for k,v in rows.items() if k.startswith('preset-') and '\n  disabled: true' not in v]==['preset-trading']
+    assert 'disabled: true' not in rows['ui-brand-moneyagent']
+    assert 'brand/lib/index.js' in rows['ui-brand-moneyagent']
     assert 'tool-working-directory' not in rows
     assert re.findall('^      - id: (.*)$',rows['preset-trading'],re.M)==['persona','time-context','tool-ask-user','tool-web','compaction']
     for setting in ('search','fetch'):

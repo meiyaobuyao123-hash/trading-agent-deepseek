@@ -30,6 +30,7 @@ static void finish(NSWindow *shell, NSString *dir, BOOL quit, int ticks) {
         [shell performClose:nil];
     }
 }
+static void captureBrand(NSWindow *shell, NSString *dir, int step);
 void test_window_cycle(void *win, const char *path, bool quit) {
     NSString *dir=[NSString stringWithUTF8String:path];
     NSWindow *shell=(__bridge NSWindow *)win;
@@ -47,6 +48,8 @@ void test_window_cycle(void *win, const char *path, bool quit) {
                 if (!NSApp.active || !shell.visible) return;
                 [@"ready" writeToFile:[dir stringByAppendingPathComponent:@"switched"]
                       atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                if ([NSProcessInfo.processInfo.environment[@"DSH_TEST_BRAND"] isEqual:@"--brand"])
+                    later(^{ captureBrand(shell,dir,0); });
                 finish(shell,dir,quit,150);
             });
         });
@@ -190,6 +193,59 @@ static void stableChat(WKWebView *chat, WKWebView *base, NSString *root, NSStrin
         saveResult(root,[stem stringByAppendingString:@".json"],@{@"w":@(w),@"h":@(h)});
     }];
 }
+// Optional screenshot path for the isolated branding comparison. Uses only our two
+// WKWebViews and fixed UI controls. No evaluation in the chat page.
+static void captureBrand(NSWindow *shell, NSString *dir, int step) {
+    NSString *progress=[dir stringByAppendingPathComponent:@"brand-step.json"];
+    saveResult(dir,progress.lastPathComponent,@{@"step":@(step),@"active":@(NSApp.active),@"key":@(shell.isKeyWindow)});
+    if (!shell.isKeyWindow || !NSApp.active) return;
+    NSMutableArray *list=[NSMutableArray array];
+    views(shell.contentView,list);
+    WKWebView *base=nil,*chat=nil;
+    for(WKWebView *page in list){
+        if ([page.URL.scheme isEqual:@"tauri"])base=page;
+        if ([page.URL.scheme isEqual:@"http"] && [page.URL.host isEqual:@"127.0.0.1"])chat=page;
+    }
+    if(!base || !chat || chat.hiddenOrHasHiddenAncestor || chat.loading){
+        saveResult(dir,progress.lastPathComponent,@{@"step":@(step),@"ready":@NO});
+        return;
+    }
+    void (^next)(void)=^{later(^{captureBrand(shell,dir,step+1);});};
+    void (^photo)(NSString *)=^(NSString *name){
+        NSRect frame=[chat convertRect:chat.bounds toView:base];
+        if(base.flipped)frame.origin.y=base.bounds.size.height-NSMaxY(frame);
+        snapshot(base,chat,frame,[dir stringByAppendingPathComponent:[@"mac-" stringByAppendingString:name]]);
+    };
+    const double w=chat.bounds.size.width,h=chat.bounds.size.height;
+    switch(step) {
+        case 0:sizeWindow(shell,1440,820);break;
+        case 1:later(next);return;
+        case 2:photo(@"welcome.png");break;
+        case 3:[shell makeFirstResponder:chat];clickInChat(shell,chat,0.5+212/w,0.5-60/h);break;
+        case 4: {
+            [chat findString:@"开始使用" withConfiguration:nil completionHandler:^(WKFindResult *r){
+                if(r.matchFound)clickInChat(shell,chat,0.5+152/w,0.5+57/h);
+                later(next);
+            }];
+            return;
+        }
+        case 5:[shell makeFirstResponder:base];break;
+        case 6:photo(@"expanded.png");break;
+        case 7:clickInChat(shell,chat,140/w,1-85/h);break;
+        case 8:[shell makeFirstResponder:base];break;
+        case 9:photo(@"home.png");break;
+        case 10:clickInChat(shell,chat,258/w,1-36/h);break;
+        case 11:photo(@"collapsed.png");break;
+        case 12:sizeWindow(shell,960,640);break;
+        case 13:photo(@"narrow.png");break;
+        case 14:
+            [@"done" writeToFile:[dir stringByAppendingPathComponent:@"brand-complete"]
+                     atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            return;
+    }
+    next();
+}
+
 int ui_probe(void *s, void *a, const char *dir, const char *cmd, double *edges) {
     if(!NSThread.isMainThread) return -1;
     NSWindow *shell=(__bridge NSWindow *)s, *automation=(__bridge NSWindow *)a;
@@ -256,7 +312,8 @@ int ui_probe(void *s, void *a, const char *dir, const char *cmd, double *edges) 
         if(!chat || chat.hidden)return -1;
         [NSApp activateIgnoringOtherApps:YES];[shell makeKeyAndOrderFront:nil];[shell makeFirstResponder:chat];
         [chat findString:@"预览版说明" withConfiguration:nil completionHandler:^(WKFindResult *r){
-          if(r.matchFound)clickInChat(shell,chat,0.74,0.295);
+          // The shorter MoneyAgent notice keeps the centred dialog and its bottom action.
+          if(r.matchFound)clickInChat(shell,chat,0.74,0.397);
           later(^{
            [chat findString:@"开始使用" withConfiguration:nil completionHandler:^(WKFindResult *prompt){
             if(prompt.matchFound)clickInChat(shell,chat,0.671,0.598);

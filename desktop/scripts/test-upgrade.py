@@ -5,12 +5,15 @@ import os
 from pathlib import Path
 import re
 import signal
+import plistlib
+import uuid
+import shutil
 import socket
 import subprocess as sp
 import sys
 import time
 
-from test_paths import (Runs, BROKER, DESKTOP, NODE, RELEASE, checked_run,
+from test_paths import (Runs, BROKER, DESKTOP, NODE, RELEASE, TEST_ID, checked_run,
                         directory, metadata_digest, test_app, receipt)
 
 base = importlib.import_module('test-isolation')
@@ -28,21 +31,81 @@ def controlled(cmd, cwd, env, timeout=65):
             child.wait(timeout=10)
 
 
+def brand_keychain(runs):
+    """Compile one isolated probe, then use it from both app names. No Broker access."""
+    root=checked_run(runs.data)
+    assert receipt(root)==runs.marker
+    names=['DeepSeek Trading Agent Test', 'MoneyAgent Test']
+    plist=root/'probe.plist'
+    plist.write_bytes(plistlib.dumps({'CFBundleIdentifier':TEST_ID,'CFBundleName':names[0]}))
+    compiled=root/'brand-selftest'
+    base.run(['/usr/bin/xcrun','swiftc','-O','-module-cache-path',DESKTOP/'.build/clang',
+              DESKTOP/'scripts/brand-keychain.swift','-o',compiled,
+              '-Xlinker','-sectcreate','-Xlinker','__TEXT','-Xlinker','__info_plist','-Xlinker',plist])
+    binaries=[]
+    for index,name in enumerate(names):
+        binary=root/(name+'.app')/'Contents/MacOS/brand-selftest'
+        binary.parent.mkdir(mode=0o700,parents=True)
+        (binary.parent.parent/'Info.plist').write_bytes(plistlib.dumps({
+            'CFBundleIdentifier':TEST_ID,'CFBundleName':name,'CFBundleExecutable':binary.name,
+            'CFBundlePackageType':'APPL','CFBundleVersion':str(index+1)}))
+        shutil.copy2(compiled,binary)
+        assert binary.resolve()==binary and os.access(binary,os.X_OK)
+        binaries.append(binary)
+    assert binaries[0].read_bytes()==binaries[1].read_bytes()==compiled.read_bytes()
+    print('合成探针只编译一次，两份可执行文件逐字节一致',flush=True)
+    account=str(uuid.uuid4())
+    def act(which,op):
+        try:
+            result=sp.run([binaries[which],op],cwd=root,input=account+'\n',capture_output=True,
+                          text=True,timeout=15,env={'PATH':'/usr/bin:/bin','TMPDIR':str(root)})
+        except sp.TimeoutExpired:
+            if op!='verify':
+                raise
+            print('合成钥匙串跨名称读取超时，未通过',flush=True)
+            return False
+        if not re.fullmatch(r'-?\d+',result.stdout.strip()):
+            raise RuntimeError(f'合成探针 {op} 未返回状态，进程退出码 {result.returncode}')
+        print('独立探针',names[which],op,int(result.stdout),flush=True)
+        return result.returncode==0 and int(result.stdout)==0
+    if not act(0,'create'):
+        raise RuntimeError('未创建专用测试项')
+    try:
+        if not act(1,'verify'):
+            raise RuntimeError('品牌-10 跨名称读取失败，停止')
+    finally:
+        if not act(0,'cleanup'):
+            raise RuntimeError('未能清理本次合成项')
+
+
 def model(runs, issues):
     base.run([*base.CARGO, 'trading::profile_tests::export_network_profile',
               '--', '--ignored', '--test-threads=1'], DSH_TEST_UPGRADE='1')
     boundary = checked_run(runs.data)/'network-boundary'
-    for phase in ('fresh','seed','upgrade','rollback'):
+    base.run([NODE,DESKTOP/'scripts/brand-storage.mjs'],cwd=runs.data)
+    for migration in ('roundtrip','roundtrip22'):
+        check_model(boundary,migration,issues)
+
+
+def check_model(boundary,migration,issues):
+    reference=migration=='roundtrip22'
+    old=DESKTOP/'dist/0.2.2-task15/DeepSeek Trading Agent.app' if reference else previous
+    for phase in (('seed','upgrade') if reference else ('fresh','seed','upgrade','rollback')):
         new = phase in ('fresh','upgrade')
-        app = RELEASE if new else previous
+        app = RELEASE if new else old
         runtime = app/'Contents/Resources/runtime'
         node = runtime/'node/bin/node'
         entry = runtime/'harness/desktop-entry.mjs'
-        spec = 'packaged.sb' if new else 'previous.sb'
-        sample = boundary/'packaged/tmp'/('fresh' if phase=='fresh' else 'roundtrip')
+        spec = 'packaged.sb' if new else ('reference.sb' if reference else 'previous.sb')
+        sample = boundary/'packaged/tmp'/('fresh' if phase=='fresh' else migration)
         if phase in ('seed','fresh'):
             sample.mkdir(mode=0o700)
             (sample/'workspace').mkdir(mode=0o700)
+        if phase=='upgrade':
+            # Duplicate only this run's seeded test state, at a stable workspace path.
+            seeded=sample.with_name(migration+'-source')
+            sample.rename(seeded)
+            shutil.copytree(seeded,sample,symlinks=True)
         directory(sample)
         e = {'PATH':str(node.parent)+':/usr/bin:/bin','LANG':'en_US.UTF-8'}
         for key, path in dict(DSH_HOME='harness', DSH_AGENTS_HOME='agents', XDG_CONFIG_HOME='config',
@@ -78,11 +141,11 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
             print(phase,'probe error',rc,flush=True)
             continue
         info=json.loads(summary.read_bytes())
-        if not new:info.pop('tools',None)
+        if not new and not reference:info.pop('tools',None)
         print(phase,rc,json.dumps(info,ensure_ascii=False)[:600],flush=True)
-        if info['egress'] or info['active'] or (new and info['uploads']) or (sample/'state/mcp-started').exists():
+        if info['egress'] or info['active'] or ((new or reference) and info['uploads']) or (sample/'state/mcp-started').exists():
             raise RuntimeError('安全检查失败 '+phase)
-        if new and (set(info['tools'])-{'ask_user_question','web_search','web_fetch'}):
+        if (new or reference) and (set(info['tools'])-{'ask_user_question','web_search','web_fetch'}):
             raise RuntimeError('模型出现额外工具')
         if rc or info['stage']!='complete' or info['fail']:
             issues.append(phase+'-'+info['stage'])
@@ -94,11 +157,13 @@ def alive(pid):
     return True
 
 
-def windows(runs, action, issues):
+def windows(runs, action, issues, *, brand=None):
     app = checked_run(runs.app,fresh=True)
     env={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'en_US.UTF-8',
          'TMPDIR':str(runs.data),'DSH_TEST_OWNER':runs.marker,'DSH_TEST_ACTION':action}
-    process=sp.Popen([test_app(),'--m1-test-data='+str(app),'--m1-test-broker='+str(BROKER)],
+    binary=test_app() if brand is None else brand.executable()
+    if brand and brand.mode=='--mac':env['DSH_TEST_BRAND']='--brand'
+    process=sp.Popen([binary,'--m1-test-data='+str(app),'--m1-test-broker='+str(BROKER)],
                      cwd=runs.data,env=env,**flags)
     print('独立窗口',action,flush=True)
     children=set()
@@ -110,7 +175,7 @@ def windows(runs, action, issues):
         checked_run(app)
         assert receipt(app)==runs.marker
         files=list((app/'runtime').glob('launch-'+str(process.pid)+'-*.json'))
-        if not (app/'runtime/switched').is_file() or len(files)!=1:
+        if len(files)!=1:
             issues.append(action+'-switch')
             print('切换未完成',process.poll(),len(files),flush=True)
             return
@@ -122,8 +187,15 @@ def windows(runs, action, issues):
         children={int(row[0]) for line in rows.splitlines() if len(row:=line.split(None,2))==3
                   and row[1]==str(process.pid) and row[2].endswith('/node')}
         assert len(children)>=2 and desc['pid'] in children
+        if not (app/'runtime/switched').is_file():
+            issues.append(action+'-switch')
+            print('未收到激活、隐藏、恢复的完成信号',process.poll(),len(files),flush=True)
+            return
         if action=='close':
-            check_settings(runs,files[0],issues)
+            if brand and brand.mode=='--mac':
+                brand.native(runs,issues)
+            else:
+                check_settings(runs,files[0],issues,brand)
         (app/'runtime/continue').touch(exist_ok=False)
         try:
             code=process.wait(timeout=25)
@@ -143,10 +215,10 @@ def windows(runs, action, issues):
                 if probe.connect_ex(('127.0.0.1',port))==0:raise RuntimeError('测试端口没有释放')
         print(action,'exit',process.returncode,'children',len(children),'port released',bool(port),flush=True)
 
-def check_settings(runs, descriptor, issues):
+def check_settings(runs, descriptor, issues, brand=None):
     data=checked_run(runs.data)
     env={'PATH':'/usr/bin:/bin:/usr/sbin:/sbin','LANG':'en_US.UTF-8','TMPDIR':str(data)}
-    proc=sp.run([NODE,DESKTOP/'scripts/check-settings.mjs',descriptor,data],cwd=data,env=env,
+    proc=sp.run([NODE,DESKTOP/'scripts/check-settings.mjs',descriptor,data,*(['--brand' if brand.mode=='--web' else '--baseline'] if brand else [])],cwd=data,env=env,
                 stdin=sp.DEVNULL,stdout=sp.PIPE,stderr=sp.DEVNULL,text=True,timeout=80)
     for line in proc.stdout.splitlines():
         if re.fullmatch(r'[A-Za-z0-9_ ,.-]{1,180}',line):print(line,flush=True)
@@ -171,6 +243,10 @@ def main():
             try:
                 if action=='quit':model(tests,issues)
                 windows(tests,action,issues)
+                # Only after the GUI has exited, with both test roots owned and verified.
+                if action=='close' and not issues:
+                    assert receipt(checked_run(tests.app))==tests.marker
+                    brand_keychain(tests)
                 base.security(tests)
             finally:
                 after=metadata_digest()

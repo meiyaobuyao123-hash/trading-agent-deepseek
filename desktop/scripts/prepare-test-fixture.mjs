@@ -34,7 +34,7 @@ const fixture=(source.slice(0,start)+source.slice(panel,end)+'finish(["ok": fals
 if(/SecItem|Security|kSec|case "(get|put|delete)"|switch operation/.test(fixture))throw Error('测试助手包含持久化能力');
 const swift=path.join(out,'fixture.swift'),plist=path.join(out,'Info.plist');
 await writeFile(swift,fixture);
-await writeFile(plist,'<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>'+testID+'</string><key>CFBundleName</key><string>DeepSeek Trading Agent Test</string></dict></plist>');
+await writeFile(plist,'<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>'+testID+'</string><key>CFBundleName</key><string>MoneyAgent Test</string></dict></plist>');
 execFileSync('/usr/bin/xcrun',['swiftc','-module-cache-path',path.join(desktop,'.build/clang'),swift,'-o',helper,'-Xlinker','-sectcreate','-Xlinker','__TEXT','-Xlinker','__info_plist','-Xlinker',plist],{stdio:'inherit'});
 const symbols=execFileSync('/usr/bin/nm',['-u',helper],{encoding:'utf8'});
 if(symbols.includes('SecItem'))throw Error('合成助手引用钥匙串');

@@ -95,15 +95,27 @@ def prepare(env):
     trading.mkdir()
     shutil.copytree(trading_runtime/'node_modules',trading/'node_modules',symlinks=True)
     shutil.copy2(trading_runtime/'package.json',trading/'package.json')
-    config=json.loads((ROOT/'src-tauri/tauri.conf.json').read_text())
-    helper_info=BUILD/'exchange-info.plist'
-    helper_info.write_bytes(plistlib.dumps({'CFBundleIdentifier':config['identifier'],'CFBundleName':config['productName']}))
-    helper_package=trading/'node_modules/@trading-agent/trading-core'
-    run(['/usr/bin/xcrun','swiftc','-O','-module-cache-path',BUILD/'clang',helper_package/'native/exchange-helper.swift','-o',helper_package/'dist/exchange-helper','-Xlinker','-sectcreate','-Xlinker','__TEXT','-Xlinker','__info_plist','-Xlinker',helper_info],env)
+    build_exchange_helper(env, trading)
 
     # PTY 实际启动无副作用的 /usr/bin/true，验证原生模块和自带 Node 的 ABI 匹配。
     run([node, '--input-type=module', '-e', "import {createRequire} from 'node:module';const r=createRequire(import.meta.url);const p=r('node-pty').spawn('/usr/bin/true',[],{cwd:process.env.TMPDIR,env:{PATH:'/usr/bin:/bin'}});p.onExit(e=>process.exit(e.exitCode));"], env, harness)
     return node
+
+
+def build_exchange_helper(env, trading):
+    config = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_text())
+    helper_info = BUILD / 'exchange-info.plist'
+    # 助手未使用开发者证书签名。随 App 改名会改变嵌入的 plist 和二进制，
+    # 可能触发已有钥匙串项重新授权。只固定助手的内部名称，保持旧版字节一致。
+    helper_info.write_bytes(plistlib.dumps({
+        'CFBundleIdentifier': config['identifier'],
+        'CFBundleName': 'DeepSeek Trading Agent',
+    }))
+    helper_package = trading / 'node_modules/@trading-agent/trading-core'
+    run(['/usr/bin/xcrun', 'swiftc', '-O', '-module-cache-path', BUILD / 'clang',
+         helper_package / 'native/exchange-helper.swift', '-o', helper_package / 'dist/exchange-helper',
+         '-Xlinker', '-sectcreate', '-Xlinker', '__TEXT', '-Xlinker', '__info_plist',
+         '-Xlinker', helper_info], env)
 
 
 def main():

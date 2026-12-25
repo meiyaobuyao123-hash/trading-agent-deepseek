@@ -1,4 +1,17 @@
-# 内部对照版 0.2.2
+# MoneyAgent 0.2.3
+
+个人交易研究助手，基于 DeepSeek Harness。应用标识保持 `com.wenruiwei.tradingagent.deepseek`，测试版 `MoneyAgent Test` 沿用独立的 .test 标识。
+当前壳层固定浅色。新图标和名称通过打包配置、官方槽位和语言扩展实现。独立部署的 3080 网页未改动。内页浏览器标题和服务就绪检查仍用 DeepSeek Harness。
+
+从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.2.3_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。先由用户退出并手动移走旧 App，再安装新 App。不要同时启动两个版本，勿删除数据目录或钥匙串。
+
+品牌复核按顺序运行 `python3 -B scripts/check-brand.py`、`python3 -B scripts/test-brand.py --brand`、`python3 -B scripts/test-isolation.py` 和 `python3 -B scripts/test-upgrade.py`。须先构建独立 m1-test 包和合成助手。本轮使用 `DSH_UI_SEPARATE_TARGET=1` 和 `target/ui-review`。旧版 `--baseline` 只能在保留改名前的隔离测试包和相配的合成助手时运行，切勿替换为正式版。
+
+### 改名时的钥匙串兼容检查
+
+`scripts/build.py` 为 exchange-helper 单独保留旧内部名称 DeepSeek Trading Agent，外层产品名称使用 MoneyAgent。构建后先运行 `python3 -B scripts/check-brand.py`，它会检查助手与 0.2.2-task15 对照包的内容逐字节相同。出现差异应暂停交付，不要手动替换文件或变更授权。
+
+先确认没有系统授权对话框占据前台、正式版已退出，再运行 `python3 -B -u scripts/test-upgrade.py quit close`。两条窗口检查通过后，使用同一次编译的合成探针在旧路径创建本轮随机项、新路径禁止交互地读取，再从旧路径清理。三个状态均应为 0，隔离-10 应为“一致”。若读取失败，记录状态并停下。测试从不要求授权访问已有条目。
 
 当前客户端单独使用 Harness 0.3.0-rc.4、Node 24.24.0 和 trading 预设。新会话仅有澄清问题、搜索、读网页三项工具。没有交易或行情工具。构建与隔离验收见下文和 [ADR 0010](../docs/decisions/0010-trading-profile.md)。旧 3080 部署保持独立，以下早期版本记录不代表当前验收步骤。
 
@@ -58,7 +71,7 @@ dist/DeepSeek Trading Agent_0.1.0_aarch64.dmg
 
 ## 应用身份与数据
 
-App 显示名称和 bundle id 统一配置在 `src-tauri/tauri.conf.json`，代码从该配置获取名称和数据目录。当前名称为 `DeepSeek Trading Agent`，bundle id 为 `com.wenruiwei.tradingagent.deepseek`。改 bundle id 会使用另一个数据目录，不会自动迁移已有数据。
+App 显示名称和 bundle id 统一配置在 `src-tauri/tauri.conf.json`，代码从该配置获取名称和数据目录。当前名称为 `MoneyAgent`，bundle id 为 `com.wenruiwei.tradingagent.deepseek`。改 bundle id 会使用另一个数据目录，不会自动迁移已有数据。
 
 所有由客户端管理的可写数据都位于：
 

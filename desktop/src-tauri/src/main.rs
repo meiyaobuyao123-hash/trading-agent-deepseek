@@ -230,7 +230,7 @@ fn data_path(app:&tauri::AppHandle)->PathBuf {
     #[cfg(feature="m1-test")]
     {
         assert_eq!(app.config().identifier, test_isolation::ID);
-        assert_eq!(app.config().product_name.as_deref(), Some("DeepSeek Trading Agent Test"));
+        assert_eq!(app.config().product_name.as_deref(), Some("MoneyAgent Test"));
         assert_eq!(path.file_name().unwrap(), test_isolation::ID);
         return test_isolation::LAUNCH.get().unwrap().data.clone();
     }
@@ -261,7 +261,7 @@ fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(
         Err(_)=>{
             // 预先评审的备用窗口；仍与shell隔离，不授交易所能力。
             let page=state.clone();let navigation=state.clone();
-            WebviewWindowBuilder::new(app,"harness-window",WebviewUrl::External(url)).title("DeepSeek Harness")
+            WebviewWindowBuilder::new(app,"harness-window",WebviewUrl::External(url)).title("MoneyAgent")
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
                 .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
                 .inner_size(1180.0,800.0).incognito(true)
@@ -304,7 +304,7 @@ fn main() {
             WebviewWindowBuilder::new(app,"shell",WebviewUrl::App("index.html".into()))
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
                 .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
-                .title(app.config().product_name.as_deref().unwrap_or("DeepSeek Trading Agent"))
+                .title(app.config().product_name.as_deref().unwrap_or("MoneyAgent"))
                 .inner_size(1240.0,820.0).min_inner_size(960.0,640.0).incognito(true).data_directory(data.join("webview"))
                 .on_navigation(|url|url.scheme()=="tauri" && url.host_str()==Some("localhost") || url.as_str()=="about:blank")
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {

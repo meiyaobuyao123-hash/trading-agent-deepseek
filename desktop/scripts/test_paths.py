@@ -21,9 +21,9 @@ TEST_ID = 'com.wenruiwei.tradingagent.deepseek.test'
 BASE = SUPPORT / TEST_ID
 # The manual preview may still be running from target. Only these two build roots are valid.
 TEST_TARGET = DESKTOP / ('target/ui-review' if os.environ.get('DSH_UI_SEPARATE_TARGET')=='1' else 'target')
-APP = TEST_TARGET / 'aarch64-apple-darwin/debug/bundle/macos/DeepSeek Trading Agent Test.app'
+APP = TEST_TARGET / 'aarch64-apple-darwin/debug/bundle/macos/MoneyAgent Test.app'
 BROKER = DESKTOP / '.build/m1-fixture/test-broker.mjs'
-RELEASE = DESKTOP / 'target/aarch64-apple-darwin/release/bundle/macos/DeepSeek Trading Agent.app'
+RELEASE = DESKTOP / 'target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app'
 NAME = re.compile(r'run-[a-f0-9]{32}')
 
 
@@ -142,8 +142,26 @@ class Runs:
 
 def production_running():
     rows = subprocess.check_output(['/bin/ps','-axo','comm='], text=True).splitlines()
-    return any(x.strip().endswith('deepseek-harness-desktop') and
-               'DeepSeek Trading Agent Test.app/' not in x for x in rows)
+    # A pre-rename test preview may still be open. Recognize only the exact
+    # debug paths with verified test identifiers, never a name substring.
+    debug_paths = {DESKTOP / parent / 'aarch64-apple-darwin/debug/bundle/macos' /
+                   (name + '.app') / 'Contents/MacOS/deepseek-harness-desktop'
+                   for parent in ('target', 'target/ui-review')
+                   for name in ('DeepSeek Trading Agent Test', 'MoneyAgent Test')}
+    for row in rows:
+        if not row.strip().endswith('deepseek-harness-desktop'):
+            continue
+        exe = Path(row.strip())
+        if exe not in debug_paths or exe.resolve() != exe:
+            return True
+        info = exe.parents[1] / 'Info.plist'
+        if info.is_symlink() or not info.is_file():
+            return True
+        metadata = plistlib.loads(info.read_bytes())
+        if (metadata.get('CFBundleIdentifier') != TEST_ID or
+                metadata.get('CFBundleName') != exe.parents[2].stem):
+            return True
+    return False
 
 
 def metadata_digest():

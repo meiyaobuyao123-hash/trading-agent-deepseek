@@ -1,4 +1,13 @@
-# 0.2.0：Mac客户端只读连接与资产
+# MoneyAgent
+
+基于 DeepSeek Harness 的 Mac 个人交易研究助手。0.2.3 使用 Harness 0.3.0-rc.4、随包 Node 24.24.0。聊天页通过本地品牌插件展示 MoneyAgent，模型和账号服务仍由 DeepSeek 提供。当前预设只开放澄清问题、搜索和读网页。连接和资产页只读，不提供下单、策略执行或提醒。
+
+- [构建与隔离测试](desktop/README.md) · [路线图](docs/roadmap.md) · [品牌扩展决定](docs/decisions/0012-moneyagent-brand.md)
+- 升级兼容性检查保留 exchange-helper 的旧内部名称和二进制内容，合成探针已验证改名后跨路径读取。真实连接仍须由用户自行核对。
+- 用户安装前请先退出两个版本，确认保留数据后手动移走旧的 `DeepSeek Trading Agent.app`。两个名字使用同一应用标识，不要同时运行。不要清理应用数据、钥匙串或旧版对照包。
+- 当前支持本机 Mac 客户端。隔离测试用浏览器直连同一个 Harness 时，同步显示新品牌，标签页标题仍为 DeepSeek Harness。独立 3080 部署没有改动。
+
+## 历史说明 · 0.2.0 的只读连接与资产
 
 ## 客户端启动修复（2026-12-08）
 
@@ -41,7 +50,7 @@ Computer Use 官方组件已安装但未启用。插件页 GUI 验收未完成�
 
 ---
 
-# DeepSeek Trading Agent
+## 原部署说明 · DeepSeek Trading Agent
 
 基于 DeepSeek Harness 的交易 Agent Mac 客户端，与 Claude 客户端是两个独立产品。本仓库目前只实现原版 Harness 的独立桌面入口，尚无交易数据接口或交易功能。
 

@@ -13,10 +13,10 @@ import tls from 'node:tls';
 const [entry, phase]=process.argv.slice(1);
 const root=dirname(process.cwd());
 const state=join(root,'state');
-if (!/\.deepseek\.test\/run-[a-f0-9]{32}\/network-boundary\/packaged\/tmp\/(fresh|roundtrip)$/.test(root)
+if (!/\.deepseek\.test\/run-[a-f0-9]{32}\/network-boundary\/packaged\/tmp\/(fresh|roundtrip|roundtrip22)$/.test(root)
   || realpathSync(root)!==root || process.env.DSH_HOME!==join(root,'harness')
   || !['fresh','seed','upgrade','rollback'].includes(phase)) process.exit(64);
-const product=['upgrade','fresh'].includes(phase);
+const product=['upgrade','fresh'].includes(phase)||root.endsWith('/roundtrip22');
 const result = {stage:'start',fail:[],tools:[],egress:[],uploads:0,active:[],reply:false};
 const save=()=>writeFileSync(join(state,phase+'.json'),JSON.stringify(result),{mode:0o600});
 const verify=(ok,name)=>{if(!ok)result.fail.push(name);save()};

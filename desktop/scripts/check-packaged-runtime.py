@@ -118,6 +118,8 @@ def negative_control():
     raw=(bundle/'trading/trading.patch.yml').read_text()
     marker='- id: cua-runtime\n  disabled: true\n  group: false\n'
     assert raw.count(marker)==1 and '- id: ui-cua\n  disabled: true\n  config:\n    enabled: false\n' in raw
+    import shutil
+    shutil.copytree(bundle/'trading/brand', root/'brand')
     patch=root/'negative.yml'
     patch.write_text(raw.replace(marker,marker.removesuffix('  group: false\n')))
     flags=root/'modules.json'

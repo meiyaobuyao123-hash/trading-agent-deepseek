@@ -54,10 +54,14 @@
   disabled: true
 - id: product-analytics
   disabled: true
+- id: ui-brand-official
+  disabled: true
 - id: agent-preset-registry
   config:
     default: trading
 - insert:
+    - id: ui-brand-moneyagent
+      name: ./brand/lib/index.js
     - id: preset-trading
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -70,7 +74,7 @@
               complete: true
               includeRuntimeContext: false
               prefix: |-
-                你是用户的个人交易研究助手。当前版本只能查询和分析，不能下单、设置提醒或执行策略。用户要求这些操作时，直接说明暂不支持。
+                你叫 MoneyAgent，是用户的个人交易研究助手，使用 DeepSeek 的模型。当前版本只能查询和分析，不能下单、设置提醒或执行策略。用户要求这些操作时，直接说明暂不支持。
                 涉及价格、资金费率等数字，必须先调用工具。调用失败就说没拿到数据，不凭记忆或估算补数字。
                 引用数据时说明来源和时间。时间未知、数据过期或不完整时主动说明。
                 普通问题正常回答，不主动推销功能，不把话题往交易上引。

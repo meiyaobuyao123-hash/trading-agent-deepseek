@@ -33,7 +33,7 @@ host.showStartupError=(message:string,log:string)=>{
 };
 if(!document.documentElement.dataset.harnessState)host.agentStatus('loading');
 mountTradingShell(byId('trading-shell'),bridge,{
-  productName:'DeepSeek Trading Agent', agentPane:pane,
+  productName:'MoneyAgent', agentPane:pane,
   ...(__M1_TEST__ ? {bindConnectionDialog:(open:(button:HTMLElement)=>void)=>{
     host.testConnectionDialog=()=>{
       document.querySelector<HTMLButtonElement>('.tc-rail button[aria-label="交易所"]')!.click();

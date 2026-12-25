@@ -1,5 +1,6 @@
 // Chrome drives the original local Harness page through a private debugging pipe.
 // No JavaScript injected in the page, persistent profile, external site or API key.
+import {brandProbe} from './brand-web.mjs';
 import {spawn} from 'node:child_process';
 import {readFileSync,realpathSync,mkdirSync} from 'node:fs';
 import {join} from 'node:path';
@@ -26,10 +27,13 @@ const proc=spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
 const end=once(proc,'exit');
 let buf='',id=0,sessionId,step='pipe';
 const pending=new Map();
+const mode=process.argv[4];
+const brand=['--baseline','--brand'].includes(mode)?brandProbe({send,query,clickLabel,labels:()=>labels(),root,origin,mode}):null;
 proc.stdio[4].setEncoding('utf8').on('data',data=>{
   const msgs=(buf+data).split('\0');buf=msgs.pop();
   for(const part of msgs){
     const m=JSON.parse(part);
+    if(m.sessionId===sessionId && m.method)brand?.event(m);
     const cb=pending.get(m.id);
     if(cb){pending.delete(m.id);clearTimeout(cb.timer);m.error?cb.reject(Error(cb.method)):cb.resolve(m.result);}
   }
@@ -70,6 +74,7 @@ async function verifyUI(){
   await send('DOM.enable');
   await send('Accessibility.enable');
   await send('Network.setBlockedURLs',{urls:['https://*','wss://*']});
+  await brand?.start();
   if(!(await send('Network.setCookie',{url:origin,name:cookie.split('=')[0],value:cookie.slice(cookie.indexOf('=')+1),httpOnly:true})).success)throw Error('cookie');
   await send('Page.navigate',{url:origin+'/'});
   step='welcome';
@@ -80,6 +85,7 @@ async function verifyUI(){
     if(count===59)throw Error('chat');
   }
   await sleep(900);
+  await brand?.welcome();
   for(let i=0;i<5;i++){
     if(await clickLabel(/^(Continue|继续|我知道了|Configure later|稍后配置)$/i))continue;
     if(!(await query('[role=dialog]')).length)break;
@@ -87,6 +93,8 @@ async function verifyUI(){
   }
   if((await query('[data-action-card],[data-creation-recommendation],[data-plugin-recommendation]')).length)throw Error('cards');
   console.log('chat ready, no action cards');
+  step='layout';
+  await brand?.home();
   const modal='[data-shortcut-modal="settings"]';
   step='settings';
   async function key(key,code,vk,modifiers=0){
@@ -146,6 +154,8 @@ async function verifyUI(){
     models ||= /models?|模型/i.test(names);
     for(const [name,re] of checks)if(re.test(names)){console.log('entry found',name);process.exitCode=65;return}
   }
+  step='language';
+  await brand?.finish();
   if(!models)throw Error('model-nav');
   console.log('settings passed, pages',pages);
 }
