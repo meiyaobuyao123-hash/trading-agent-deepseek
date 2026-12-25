@@ -6,6 +6,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+const runtime = JSON.parse(await readFile(new URL('../runtime/package.json', import.meta.url), 'utf8'));
+const harnessVersion = runtime.dependencies['@deepseek-ai/dsh'];
 const root = path.resolve('.build/network-boundary');
 const fixture = JSON.parse(await readFile(path.join(root, 'fixture.json'), 'utf8'));
 const claude = path.resolve('../../claude-client');
@@ -56,7 +58,7 @@ try {
     const directory = path.join(profile.data, 'workspace/probe'); await mkdir(directory, { recursive: true });
     // Bundled upstream attribution reads ../package.json. Supply synthetic
     // metadata inside the allowed fixture workspace, without changing a package.
-    await writeFile(path.join(profile.data, 'workspace/package.json'), JSON.stringify({ version: '0.2.2-rc.1', private: true }));
+    await writeFile(path.join(profile.data, 'workspace/package.json'), JSON.stringify({ version: harnessVersion, private: true }));
     const script = path.join(directory, 'network-probe.mjs'); await writeFile(script, await readFile(probe));
     for (const [name, url] of [['tool-ipv4', `http://127.0.0.1:${v4}/synthetic`], ['tool-dns-loopback', `http://loopback-synthetic.test:${v4}/synthetic`], ['tool-ipv6', `http://[::1]:${v6}/synthetic`], ['tool-ipv4-mapped', `http://[::ffff:127.0.0.1]:${v4}/synthetic`]]) {
       const before = await run(fixture.node, [script, url], profile.data);
