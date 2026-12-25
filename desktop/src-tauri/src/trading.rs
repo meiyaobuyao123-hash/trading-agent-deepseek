@@ -12,7 +12,7 @@ impl Broker {
         let package=resources.join("runtime/trading/node_modules/@trading-agent/trading-core/dist");
         let mut entry=package.join("broker.mjs");
         #[cfg(feature="m1-test")]
-        if let Some(value)=std::env::args().find_map(|s|s.strip_prefix("--m1-test-broker=").map(str::to_owned)){entry=PathBuf::from(value);}
+        { entry = crate::test_isolation::LAUNCH.get().expect("isolated launch").broker.clone(); }
         let mut child=Command::new(node).arg(entry).arg(data).arg("com.wenruiwei.tradingagent.deepseek").arg(package.join("exchange-helper"))
             .env_clear().env("PATH","/usr/bin:/bin").env("LANG","zh_CN.UTF-8").env("TMPDIR",data.join("tmp"))
             .current_dir(data.join("workspace")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0)
@@ -202,6 +202,16 @@ mod profile_tests {
         assert!(!p.contains("(subpath \"/Users/example/Desktop/Test.app/Contents/Resources\")"));
     }
     #[test]
+    fn real_path_denials_are_literal_strings_only() {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+        let data = home.join("Library/Application Support/com.wenruiwei.tradingagent.deepseek");
+        let policy = profile(&data, &home, Path::new("/example/node"), Path::new("/example/harness"));
+        for (op, path) in [("file-read-data", data.join("trading")), ("file-write*", data.join("trading")), ("file-read-data",home.join("Library/Keychains"))] {
+            let literal = serde_json::to_string(&path).unwrap();
+            assert!(policy.contains(&format!("(deny {op} (subpath {literal}))")));
+        }
+    }
+    #[test]
     fn dynamically_located_bundle_and_special_paths_are_escaped() {
         let data = Path::new("/Users/用户/App \"quote\" \\ slash\nline");
         let resources = Path::new("/Users/用户/Desktop/New \"Bundle\".app/Contents/Resources/runtime/harness");
@@ -215,9 +225,9 @@ mod profile_tests {
     #[test]
     #[ignore = "显式运行系统依赖发现隔离探针；只读取本测试创建的合成包"]
     fn sandbox_hides_external_optional_dependencies() {
-        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+        use std::fs;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let fixture = root.join(".build").join(format!("dependency-canary-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let fixture = crate::test_isolation::fixture("dependency");
         let data = fixture.join("data");
         let resources = fixture.join("Fixture.app/Contents/Resources/runtime/harness");
         let inside = resources.join("node_modules/synthetic/package.json");
@@ -240,11 +250,11 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
     }
 
     #[test]
-    #[ignore = "生成真实profile供合成网络测试使用；仅写本仓库.build"]
+    #[ignore = "导出网络和发行包测试用的实际沙箱规则"]
     fn export_network_profile() {
         use std::fs;
         let desktop = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let root = desktop.join(".build/network-boundary");
+        let root = crate::test_isolation::fixture("network-boundary");
         let data = root.join("deepseek-data");
         for name in HARNESS_DATA_DIRECTORIES { fs::create_dir_all(data.join(name)).unwrap(); }
         let spec: Value = serde_json::from_str(&fs::read_to_string(desktop.join("runtime/node-version.json")).unwrap()).unwrap();
@@ -253,17 +263,23 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
         let home = PathBuf::from(std::env::var("HOME").unwrap());
         let text = profile(&data, &home, &node, &resources);
         fs::write(root.join("deepseek.sb"), &text).unwrap();
+        let runtime = desktop.join("target/aarch64-apple-darwin/release/bundle/macos/DeepSeek Trading Agent.app/Contents/Resources/runtime").canonicalize().unwrap();
+        let isolated = root.join("packaged");
+        for name in HARNESS_DATA_DIRECTORIES { fs::create_dir_all(isolated.join(name)).unwrap(); }
+        let bundled = profile(&isolated, &home, &runtime.join("node/bin/node"), &runtime.join("harness"));
+        fs::write(root.join("packaged.sb"), bundled).unwrap();
         fs::write(root.join("fixture.json"), serde_json::to_vec_pretty(&serde_json::json!({"data":data,"node":node,"resources":resources})).unwrap()).unwrap();
     }
     #[test]
     #[ignore = "用户授权的合成金丝雀验收，单独运行；不读取任何已有文件或钥匙串项"]
     fn sandbox_canary_access() {
         use std::{fs, time::{SystemTime, UNIX_EPOCH}, os::unix::fs::OpenOptionsExt};
-        let home = PathBuf::from(std::env::var("HOME").unwrap());
         let unique = format!("dsh-canary-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos());
-        let app = home.join("Library/Application Support/com.wenruiwei.tradingagent.deepseek");
+        let fixture = crate::test_isolation::fixture("canary");
+        let home = fixture.join("home");
+        let app = home.join("Library/Application Support/Example");
         let data = app.join(&unique);
-        let evidence = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join(".build/sandbox-hardening");
+        let evidence = fixture.join("evidence");
         let fixture = evidence.join(&unique);
         let resources = fixture.join("Fixture \"Quoted\".app/Contents/Resources/runtime/harness");
         let node = fixture.join("Fixture \"Quoted\".app/Contents/Resources/runtime/node/bin/node");
@@ -288,6 +304,7 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
             }
         }
         let mut cleanup = Cleanup { files: vec![], dirs: vec![] };
+        cleanup.directory(&home.join("Desktop"));
         for name in HARNESS_DATA_DIRECTORIES { cleanup.directory(&data.join(name)); }
         cleanup.synthetic(&node);
         let asset = resources.join("resource-canary"); cleanup.synthetic(&asset);
@@ -313,6 +330,7 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
             ("write-trading", data.join("trading").join(format!("{unique}-write")), false),
             ("write-bundle", resources.join(format!("{unique}-write")), false),
         ] {
+            assert!(path.parent().unwrap().is_dir(), "missing probe parent: {label}");
             assert!(matches!(fs::symlink_metadata(&path), Err(e) if e.kind()==std::io::ErrorKind::NotFound));
             cleanup.files.push(path.clone());
             cases.push(serde_json::json!({"label":label,"path":path,"mode":"write","allowed":allowed}));
@@ -352,12 +370,12 @@ print(json.dumps(results))"#;
     #[test]
     #[ignore = "显式运行自带Node/PTY合成探针，不启动模型、不读取已有配置"]
     fn sandbox_bundled_pty() {
-        use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+        use std::fs;
         let home = PathBuf::from(std::env::var("HOME").unwrap());
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
         let resources = root.join("target/aarch64-apple-darwin/release/bundle/macos/DeepSeek Trading Agent.app/Contents/Resources/runtime/harness").canonicalize().unwrap();
         let node = resources.parent().unwrap().join("node/bin/node").canonicalize().unwrap();
-        let data = home.join("Library/Application Support/com.wenruiwei.tradingagent.deepseek").join(format!("pty-canary-{}-{}", std::process::id(), SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let data = crate::test_isolation::fixture("pty").join("data");
         assert!(!data.exists());
         for name in HARNESS_DATA_DIRECTORIES { fs::create_dir_all(data.join(name)).unwrap(); }
         let policy = profile(&data, &home, &node, &resources);
@@ -375,7 +393,7 @@ try{
             .env_clear().env("PATH","/usr/bin:/bin").env("LANG","en_US.UTF-8").env("TMPDIR",data.join("tmp"))
             .output().unwrap();
         let result:Value = serde_json::from_slice(&output.stdout).expect("PTY probe metadata, not raw log");
-        let evidence=root.join(".build/sandbox-hardening"); fs::create_dir_all(&evidence).unwrap();
+        let evidence=data.join("evidence"); fs::create_dir_all(&evidence).unwrap();
         fs::write(evidence.join("pty-results.json"),serde_json::to_vec_pretty(&result).unwrap()).unwrap();
         println!("{}",serde_json::to_string(&result).unwrap());
         // 只清理本测试新建的空目录；不删除正式数据或读取文件。

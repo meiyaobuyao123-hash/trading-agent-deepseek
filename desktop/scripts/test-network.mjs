@@ -8,15 +8,19 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 const runtime = JSON.parse(await readFile(new URL('../runtime/package.json', import.meta.url), 'utf8'));
 const harnessVersion = runtime.dependencies['@deepseek-ai/dsh'];
-const root = path.resolve('.build/network-boundary');
+import { isolatedRun } from '../../../trading-core/scripts/deepseek-run.mjs';
+const root=path.join(isolatedRun(),'network-boundary');
+const deepseekOnly=process.argv.includes('--deepseek-only');
 const fixture = JSON.parse(await readFile(path.join(root, 'fixture.json'), 'utf8'));
+const claudeData = path.join(root, 'claude-data');
+const claudeProfile = path.join(root, 'claude.sb');
+if(!deepseekOnly){
 const claude = path.resolve('../../claude-client');
 await build({ entryPoints: [path.join(claude, 'src/main/permissions.ts')], outfile: path.join(root, 'claude-permissions.mjs'), bundle: true, platform: 'node', format: 'esm' });
 const { sandboxProfile } = await import(pathToFileURL(path.join(root, 'claude-permissions.mjs')).href);
-const claudeData = path.join(root, 'claude-data');
 for (const name of ['workspace', 'claude-config', 'tmp', 'cache', 'logs']) await mkdir(path.join(claudeData, name), { recursive: true });
-const claudeProfile = path.join(root, 'claude.sb');
 await writeFile(claudeProfile, sandboxProfile(claudeData, fixture.node));
+}
 const source = `import {HttpFetchProvider} from '@deepseek-ai/dsh-web-fetch-http';
 import {Agent,setGlobalDispatcher} from 'undici';
 import {lookup} from 'node:dns';
@@ -26,7 +30,7 @@ const agent=new Agent({connect:{lookup(host,options,cb){
  else lookup(host,options,cb);
 }}});setGlobalDispatcher(agent);
 const provider=new HttpFetchProvider({maxResponseBytes:5000000,maxBodyChars:100000,timeoutMs:12000,maxRedirects:5,userAgent:'synthetic-network-boundary-test'});
-try{const value=await provider.fetch({url});console.log(JSON.stringify({ok:true,status:value.statusCode,synthetic:value.body.content==='SYNTHETIC_NETWORK_CANARY'}));}
+try{const value=await provider.fetch({url});console.log(JSON.stringify({ok:true,status:value.statusCode,synthetic:value.body.content==='LOCAL-NETWORK-PROBE'}));}
 catch(error){console.log(JSON.stringify({ok:false,code:error.code??error.name}));process.exitCode=2;}
 finally{await agent.close();}
 `;
@@ -38,9 +42,12 @@ const profiles = [
 ];
 const servers = [];
 async function listen(host) {
-  const server = createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/plain' }); response.end('SYNTHETIC_NETWORK_CANARY'); });
+  const server = createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/plain' }); response.end('LOCAL-NETWORK-PROBE'); });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, host, resolve); });
-  servers.push(server); return server.address().port;
+  servers.push(server);
+  const port = server.address().port;
+  if ([3080,3090].includes(port)) throw Error('reserved test port');
+  return port;
 }
 async function run(command, args, data) {
   return await new Promise((resolve, reject) => {
@@ -54,7 +61,7 @@ async function run(command, args, data) {
 const report = { noKey: true, modelRequests: 0, publicTestAddress: 'https://example.com/', cases: [], grammar: [] };
 try {
   const v4 = await listen('127.0.0.1'); const v6 = await listen('::1');
-  for (const profile of profiles) {
+  for (const profile of deepseekOnly ? profiles.slice(0,1) : profiles) {
     const directory = path.join(profile.data, 'workspace/probe'); await mkdir(directory, { recursive: true });
     // Bundled upstream attribution reads ../package.json. Supply synthetic
     // metadata inside the allowed fixture workspace, without changing a package.
@@ -71,9 +78,16 @@ try {
     const args = ['--noproxy', '*', '--silent', '--show-error', '--fail', '--max-time', '10', `http://127.0.0.1:${v4}/synthetic`];
     const before = await run('/usr/bin/curl', args, profile.data);
     const after = await run('/usr/bin/sandbox-exec', ['-f', profile.file, '/usr/bin/curl', ...args], profile.data);
-    report.cases.push({ product: profile.label, test: 'curl-ipv4', baselineReachedSyntheticServer: before.stdout === 'SYNTHETIC_NETWORK_CANARY', sandboxDenied: after.code === 7, pass: before.code === 0 && after.code === 7 && !after.stdout });
-    const publicResult = await run('/usr/bin/sandbox-exec', ['-f', profile.file, '/usr/bin/curl', '--noproxy', '*', '--silent', '--show-error', '--fail', '--max-time', '15', '--output', '/dev/null', '--write-out', '%{http_code}', 'https://example.com/'], profile.data);
-    report.cases.push({ product: profile.label, test: 'public-https', status: publicResult.stdout, exit: publicResult.code, pass: publicResult.code === 0 && publicResult.stdout === '200' });
+    report.cases.push({ product: profile.label, test: 'curl-ipv4', baselineReachedSyntheticServer: before.stdout === 'LOCAL-NETWORK-PROBE', sandboxDenied: after.code === 7, pass: before.code === 0 && after.code === 7 && !after.stdout });
+    // Only retry the public TLS handshake. No retry for a failed denial or an HTTP error.
+    const attempts=[];
+    let publicResult;
+    do {
+      if(attempts.length)await new Promise(r=>setTimeout(r,2000));
+      publicResult = await run('/usr/bin/sandbox-exec', ['-f', profile.file, '/usr/bin/curl', '-q', '--ipv4', '--noproxy', '*', '--silent', '--show-error', '--fail', '--max-time', '15', '--output', '/dev/null', '--write-out', '%{http_code}', 'https://example.com/'], profile.data);
+      attempts.push(publicResult.code);
+    }while(publicResult.code===35 && attempts.length<3);
+    report.cases.push({ product: profile.label, test: 'public-https', attempts, status: publicResult.stdout, exit: publicResult.code, pass: publicResult.code === 0 && publicResult.stdout === '200' });
   }
   for (const ip of ['127.0.0.0/8', '10.0.0.0/8', '192.0.2.1']) {
     const result = await run('/usr/bin/sandbox-exec', ['-p', `(version 1)(allow default)(deny network-outbound (remote ip "${ip}:*"))`, '/usr/bin/true'], fixture.data);
@@ -84,4 +98,4 @@ try {
   await writeFile(path.join(root, 'report.json'), JSON.stringify(report, null, 2) + '\n');
 }
 console.log(JSON.stringify(report, null, 2));
-if (report.cases.length !== 12 || report.cases.some(row => !row.pass) || report.grammar.some(row => !row.rejected)) process.exitCode = 1;
+if (report.cases.length !== (deepseekOnly ? 6 : 12) || report.cases.some(row => !row.pass) || report.grammar.some(row => !row.rejected)) process.exitCode = 1;

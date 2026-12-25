@@ -1,4 +1,6 @@
 {
+  "identifier": "com.wenruiwei.tradingagent.deepseek.test",
+  "productName": "DeepSeek Trading Agent Test",
   "app": {
     "withGlobalTauri": true,
     "security": {

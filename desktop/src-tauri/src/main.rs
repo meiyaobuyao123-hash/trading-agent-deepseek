@@ -1,4 +1,6 @@
 mod trading;
+#[cfg(any(test, feature="m1-test"))]
+mod test_isolation;
 use serde::Deserialize;
 use std::{
     collections::HashSet,
@@ -227,14 +229,10 @@ fn data_path(app:&tauri::AppHandle)->PathBuf {
     let path=app.path().app_data_dir().unwrap();
     #[cfg(feature="m1-test")]
     {
-        // Test-only override: never read, rename or reset existing app data.
-        if let Some(value)=std::env::args().find_map(|arg|arg.strip_prefix("--m1-test-data=").map(str::to_owned)) {
-            let base=path.canonicalize().expect("应用数据父目录不存在");
-            let requested=PathBuf::from(value).canonicalize().expect("先创建独立测试目录");
-            assert!(requested.parent()==Some(base.as_path()) && requested.file_name().unwrap().to_string_lossy().starts_with("web-regression-"),"测试数据必须是本App数据目录下独立web-regression子目录");
-            return requested;
-        }
-        return path.join("m1-validation");
+        assert_eq!(app.config().identifier, test_isolation::ID);
+        assert_eq!(app.config().product_name.as_deref(), Some("DeepSeek Trading Agent Test"));
+        assert_eq!(path.file_name().unwrap(), test_isolation::ID);
+        return test_isolation::LAUNCH.get().unwrap().data.clone();
     }
     #[cfg(not(feature="m1-test"))]
     { if std::env::args().any(|a|a=="--diagnostic-no-key"){path.join("diagnostics")}else{path} }
@@ -267,6 +265,11 @@ fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(
     }
 }
 fn main() {
+    #[cfg(feature="m1-test")]
+    if let Err(reason) = test_isolation::prepare() {
+        eprintln!("拒绝启动测试版：{reason}");
+        std::process::exit(64);
+    }
     let builder = tauri::Builder::default();
     #[cfg(feature="m1-test")]
     let builder=builder.plugin(tauri_plugin_wdio::init()).plugin(tauri_plugin_wdio_webdriver::init()).invoke_handler(tauri::generate_handler![trading::trading,trading::agent_layout,trading::open_guide,trading::test_agent_status]);
@@ -323,7 +326,7 @@ mod tests {
         let probe=std::env::var("M1_KEYCHAIN_PROBE").expect("missing synthetic probe");
         let account=std::env::var("M1_KEYCHAIN_ACCOUNT").expect("missing synthetic account");
         let home=PathBuf::from(std::env::var("HOME").unwrap());
-        let data=home.join("Library/Application Support/com.wenruiwei.tradingagent.deepseek/m1-validation");
+        let data=crate::test_isolation::fixture("keychain");
         let output=Command::new("/usr/bin/sandbox-exec").arg("-p").arg(trading::profile(&data, &home, Path::new(&probe), Path::new(&probe).parent().unwrap())).arg(probe).arg("read").arg(account).output().unwrap();
         assert!(output.status.success(),"sandbox probe failed");
         let result:serde_json::Value=serde_json::from_slice(&output.stdout).unwrap();
