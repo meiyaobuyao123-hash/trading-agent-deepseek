@@ -1,5 +1,9 @@
 # DeepSeek 产品路线图
 
+## [DeepSeek V1.1 归档](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/README.md)
+
+旧 3080 保留为同花顺试验台。第 1A 步从桌面版升级与回归开始。
+
 更新日期：2026-12-08。
 
 ## Mac 客户端空白页修复（2026-12-08）

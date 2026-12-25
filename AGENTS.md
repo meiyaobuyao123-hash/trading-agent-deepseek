@@ -1,5 +1,7 @@
 # AI 编程助手协作规则
 
+> **DeepSeek 产品规则**以总仓库 [docs/specs/ 当前有效版本](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/README.md) 为准。发生冲突时按规格第 1.3 节处理，旧版 Agent 持有交易 Key 和 A/B/C 分期对 DeepSeek 失效。Claude 产品暂停开发，保留现状。 新功能必须同时支持客户端和本机浏览器两个入口，缺一项不得标为完成。
+
 本规则适用于独立 DeepSeek 产品仓库。现有部署和原版客户端已可运行，已有M1只读连接与资产查看，尚无交易执行。
 
 1. 数据获取、模拟盘下单、风控、回测、日志应放在不依赖 Agent 框架的普通核心库；Agent 通过薄适配器调用。共享核心与React界面使用独立trading-core，通过完整Git提交引用，禁止相邻目录运行依赖。

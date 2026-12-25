@@ -1,5 +1,7 @@
 # ADR 0008：仅升级本机 Web Harness 至 0.2.2-rc.5
 
+> **部署定位已更新**。旧 3080 仅作同花顺试验台，按[开发计划 V1.1](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/交易Agent开发计划_V1.1_20261224.md)待 2B 完成且用户同意后才能停用。
+
 日期：2026-12-07。决定人：项目用户本人，回复“选A”。状态：npm升级与Web启动已验证；插件页GUI认证验收未完成。
 
 ## 背景与决定

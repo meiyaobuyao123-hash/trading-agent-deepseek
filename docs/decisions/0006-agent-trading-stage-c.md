@@ -1,5 +1,7 @@
 # ADR 0006：DeepSeek Agent交易接入放在阶段C
 
+> **已被取代**。DeepSeek 执行[开发计划 V1.1](https://github.com/meiyaobuyao123-hash/trading-agent/blob/main/docs/specs/交易Agent开发计划_V1.1_20261224.md)。以下为历史记录。
+
 日期：2026-11-23。依据：用户审核决定。状态：仅文档，C未实施，默认限额值待用户确认。
 
 背景：Harness持Key后代的环境转发和打包资源需单独验证，不能在先前黑名单策略上直接开放自动交易。
