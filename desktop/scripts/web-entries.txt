@@ -204,6 +204,7 @@ preset-trading/compaction/compaction-basic
 preset-trading/persona
 preset-trading/time-context
 preset-trading/tool-ask-user
+preset-trading/tool-market
 preset-trading/tool-web
 product-analytics
 ptc-runtime

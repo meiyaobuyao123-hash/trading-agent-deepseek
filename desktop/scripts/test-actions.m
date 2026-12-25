@@ -410,10 +410,16 @@ void portal_probe(void *s, const char *dir, const char *cmd) {
         if([v.URL.scheme isEqual:@"http"]&&[v.URL.host isEqual:@"127.0.0.1"])chat=v;
     }
     if(!base||!chat)return;
+    if(!strcmp(cmd,"macquote")){
+        [shell makeKeyAndOrderFront:nil];[shell makeFirstResponder:chat];
+        [chat evaluateJavaScript:@"(()=>{document.getElementById('m1-test-synthetic-anchor')?.remove();const e=Array.from(document.querySelectorAll('[contenteditable=true],textarea')).find(x=>x.getClientRects().length);if(!e)return false;e.focus();document.execCommand('insertText',false,'客户端行情验收');return true})()"
+           completionHandler:^(id ok,NSError *err){if(!err && [ok boolValue])later(^{press(shell,@"\r",36,0);});}];
+        return;
+    }
     if(!strcmp(cmd,"link")){
         // 固定合成 URL，m1-test 的窗口回调只记目标，不启动系统浏览器。
         [shell makeKeyAndOrderFront:nil];
-        [chat evaluateJavaScript:@"(()=>{const a=document.createElement('a');a.href='https://1.1.1.1/portal-link-test';a.target='_blank';a.rel='noopener';a.style='position:fixed;inset:40%;display:block;z-index:2147483647';a.textContent='合成链接';a.onclick=()=>setTimeout(()=>a.remove(),100);document.body.appendChild(a)})()"
+        [chat evaluateJavaScript:@"(()=>{const a=document.createElement('a');a.id='m1-test-synthetic-anchor';a.href='https://1.1.1.1/portal-link-test';a.target='_blank';a.rel='noopener';a.style='position:fixed;inset:40%;display:block;z-index:2147483647';a.textContent='合成链接';a.onclick=()=>setTimeout(()=>a.remove(),100);document.body.appendChild(a)})()"
               completionHandler:^(id value,NSError *err){
                  if(!err)later(^{clickInChat(shell,chat,.5,.5);});
               }];

@@ -121,7 +121,7 @@ def negative_control():
     import shutil
     shutil.copytree(bundle/'trading/brand', root/'brand')
     patch=root/'negative.yml'
-    patch.write_text(raw.replace(marker,marker.removesuffix('  group: false\n')))
+    patch.write_text(raw.replace(marker,marker.removesuffix('  group: false\n')).replace('__MARKET_PLUGIN_URL__',(bundle/'trading/trading-tools.mjs').as_uri()))
     flags=root/'modules.json'
     e={'PATH':env['PATH'],'LANG':env['LANG'],'DSH_TEST_MODULE_FLAGS':str(flags)}
     for key in ('DSH_HOME','DSH_AGENTS_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME',

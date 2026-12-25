@@ -30,9 +30,7 @@ def run(mode):
     brand=importlib.import_module('check-brand')
     assets=binary.parents[1]/'Resources/runtime'
     brand.verify_exchange_helper(assets)
-    baseline=brand.inventory(DESKTOP/'dist/0.2.3/MoneyAgent.app/Contents/Resources/runtime/harness')
-    assert len(baseline)==43469 and baseline==brand.inventory(assets/'harness')
-    print('测试包 Harness 与 0.2.3 相同',len(baseline),flush=True)
+    brand.market_inventory(assets/'harness')
     test=checked_run(runs.app,fresh=True)
     free(3190)
     with socket.socket() as holder:
@@ -60,8 +58,10 @@ def run(mode):
             assert port not in (0,3080,3090,3190)
             assert meta['workspace']==str(test/'workspace')
             time.sleep(1)
+            assert json.loads((test/'runtime/pipe-check.json').read_bytes())=={'child':True,'pty':True},'行情管道泄漏'
+            print('子进程和 PTY 未继承行情管道',flush=True)
             pids=children(process)
-            assert meta['pid'] in pids and len(pids)>=(2 if mode=='busy' else 3)
+            assert meta['pid'] in pids and len(pids)>=(3 if mode=='busy' else 4)
             env.update(DSH_TEST_RUN=str(runs.data),DSH_TEST_APP_RUN=str(test),DSH_TEST_PIPE=str(left.fileno()))
             result=sp.run([NODE,DESKTOP/'scripts/portal-flow.mjs',mode,str(port)],env=env,
                 cwd=runs.data,pass_fds=(left.fileno(),),stdin=sp.DEVNULL,stderr=sp.DEVNULL,timeout=2300 if mode=='clock' else 860)

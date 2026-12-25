@@ -7,6 +7,26 @@ import {writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 if(!/\.deepseek\.test\/run-[a-f0-9]{32}\/workspace$/.test(process.cwd()))process.exit(64);
 const signal=(name,value)=>writeFileSync(join(process.cwd(),'../runtime',name),JSON.stringify(value));
+// Check descriptor identity rather than just fd numbers, which node may recycle.
+import {fstatSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {createRequire} from 'node:module';
+const endpoints=[3,4].map(fd=>{const st=fstatSync(fd);if(!st.isFIFO())process.exit(64);return [st.dev,st.ino]});
+const checkPipe=`const {fstatSync}=require('node:fs');
+let safe=true;
+for(let fd=3;fd<128;fd++){
+ try{
+   let st=fstatSync(fd);
+   if(st.isFIFO()&&${JSON.stringify(endpoints)}.some(([dev,ino])=>dev===st.dev&&ino===st.ino))safe=false;
+ }catch{}
+}
+process.stdout.write(safe?'isolated':'inherited');`;
+const normal=spawnSync(process.execPath,['-e',checkPipe],{encoding:'utf8',timeout:5000,env:{}});
+if(normal.status!==0||normal.stdout!=='isolated')process.exit(65);
+const pty=createRequire(process.argv[1])('node-pty').spawn(process.execPath,['-e',checkPipe],{cwd:process.cwd(),env:{PATH:'/usr/bin:/bin'}});
+let output='';
+pty.onData(chunk=>output+=chunk);
+pty.onExit(({exitCode})=>signal('pipe-check.json',{child:true,pty:exitCode===0&&output.trim()==='isolated'}));
 function blocked(){signal('unexpected-egress',true);throw Error('no upstream')}
 net.Socket.prototype.connect=blocked;tls.connect=blocked;dgram.Socket.prototype.send=blocked;
 syncBuiltinESMExports();
@@ -17,9 +37,21 @@ globalThis.fetch=async(input,init={})=>{
   if(url.pathname.endsWith('/messages')){
     const body=JSON.parse(init.body);
     if(body.tools?.length)signal('roster.json',body.tools.map(t=>t.name).sort());
+    const transcript=JSON.stringify(body.messages);
+    const desktop=transcript.includes('客户端行情验收');
+    const requested=desktop||transcript.includes('双端同步验收');
+    const completed=transcript.lastIndexOf('tool_result')>transcript.lastIndexOf(desktop?'客户端行情验收':'双端同步验收');
     const message={id:'msg_test',type:'message',role:'assistant',content:[],model,
       stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0}};
-    const events=[{type:'message_start',message},
+    const tool=requested&&!completed;
+    if(completed)signal(desktop?'desktop-reply.json':'market-reply.json',{price:transcript.includes(desktop?'3000':'50000'),source:transcript.includes('hyperliquid')});
+    const events=tool?[
+      {type:'message_start',message},
+      {type:'content_block_start',index:0,content_block:{type:'tool_use',id:'toolu_quote',name:'market_overview',input:{}}},
+      {type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify({coins:[desktop?'ETH':'BTC']})}},
+      {type:'content_block_stop',index:0},
+      {type:'message_delta',delta:{stop_reason:'tool_use',stop_sequence:null},usage:{output_tokens:9}},
+      {type:'message_stop'}]:[{type:'message_start',message},
       {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
       {type:'content_block_delta',index:0,delta:{type:'text_delta',text:answer}},
       {type:'content_block_stop',index:0},

@@ -287,13 +287,21 @@ async function chat(frame){
   const tools=JSON.parse(readFileSync(file('roster.json')));
   assert.deepEqual(tools,roster.tools);console.log('tools',tools);
   await frame.getByText('双端同步验收通过',{exact:true}).first().waitFor();
+  await until(()=>existsSync(file('market-reply.json')));
+  assert.deepEqual(JSON.parse(readFileSync(file('market-reply.json'))),{price:true,source:true});
   stage('session-observer');
   await until(async()=>(await native('find')).found,12000);
   assert.equal((await control('status')).loads,2);
   console.log('Mac found new session without reload');
+  stage('chat link mac');
   const target='https://1.1.1.1/portal-link-test';
-  await control('link');await until(()=>existsSync(file('public-link')));
-  assert.equal(readFileSync(file('public-link'),'utf8'),target);
+  await control('link');
+  try{
+    await until(()=>existsSync(file('public-link')));
+    assert.equal(readFileSync(file('public-link'),'utf8'),target);
+    console.log('Mac external link intercepted');
+  }catch(err){console.log('FAILED chat link mac',err.name);process.exitCode=1;}
+  stage('chat link web');
   let destination='';
   await page.context().route(target,route=>{destination=route.request().url();return route.abort()});
   await frame.evaluate(href=>{
@@ -305,7 +313,13 @@ async function chat(frame){
   await frame.locator('#public-link-probe').click();const tab=await popup;
   await until(()=>destination===target);await tab.close();
   await frame.locator('#public-link-probe').evaluate(e=>e.remove());
-  console.log('external links captured without egress');
+  console.log('web external link intercepted');
+  stage('Mac quote');
+  await control('macquote');await until(()=>existsSync(file('desktop-reply.json')),16000);
+  assert.deepEqual(JSON.parse(readFileSync(file('desktop-reply.json'))),{price:true,source:true});
+  const brokers=readFileSync(file('public-instance'),'utf8').trim().split('\n');
+  assert.equal(new Set(brokers).size,1);
+  console.log('Mac ETH / web BTC returned by one public process');
 }
 async function exercise(frame){
   const stale=await control('issue');issued.push(stale);

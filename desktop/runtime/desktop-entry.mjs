@@ -3,11 +3,10 @@ import { loadLayeredEnv } from '@deepseek-ai/dsh-app-boot';
 import { runProfile } from '@deepseek-ai/dsh/profile-boot';
 import { writeFile, rename, unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const descriptor = process.env.DSH_DESKTOP_DESCRIPTOR;
 const launchId = process.env.DSH_DESKTOP_LAUNCH_ID;
-if (!descriptor || !launchId || !process.env.DSH_HOME) {
+if (!descriptor || !launchId || !/^[a-z0-9-]+$/i.test(launchId) || !process.env.DSH_HOME) {
   throw new Error('缺少桌面启动参数');
 }
 if (!resolve(descriptor).startsWith(resolve(process.env.DSH_HOME, '..') + '/')) {
@@ -25,10 +24,17 @@ const orphanWatch = setInterval(() => {
 orphanWatch.unref();
 
 try {
+  const root=new URL('./trading/',import.meta.url);
+  const {readFile}=await import('node:fs/promises');
+  const patch=resolve(descriptor,'..','trading-'+launchId+'.yml');
+  const template=await readFile(new URL('trading.patch.yml',root),'utf8');
+  const rendered=template.replace("'__MARKET_PLUGIN_URL__'",JSON.stringify(new URL('trading-tools.mjs',root).href))
+    .replace('./brand/lib/index.js',JSON.stringify(new URL('brand/lib/index.js',root).href));
+  await writeFile(patch,rendered,{flag:'wx',mode:0o600});
   lifecycle = await runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'web',
-    patchFiles: [fileURLToPath(new URL('./trading/trading.patch.yml', import.meta.url))],
+    patchFiles: [patch],
     args: ['--host', '127.0.0.1', '--port', '0', '--no-open'],
   });
   await lifecycle.ctx.get('loader')?.await();
@@ -93,6 +99,7 @@ try {
   console.error('桌面 Harness 启动失败', error instanceof Error &&
     /^(?:Harness |默认工作区|未加载预设|交易研究预设|无法应用交易|应用工作区)/.test(error.message)
     && !/[:/?=&\r\n]/.test(error.message) ? error.message : '请检查内置组件及预设');
+  await unlink(resolve(descriptor,'..','trading-'+launchId+'.yml')).catch(()=>{});
   await unlink(descriptor).catch(() => {});
   if (lifecycle) await lifecycle.shutdown.shutdown(1);
   process.exitCode = 1;

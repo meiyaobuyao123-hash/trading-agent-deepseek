@@ -32,7 +32,7 @@ def check(source):
     assert 'disabled: true' not in rows['ui-brand-moneyagent']
     assert 'brand/lib/index.js' in rows['ui-brand-moneyagent']
     assert 'tool-working-directory' not in rows
-    assert re.findall('^      - id: (.*)$',rows['preset-trading'],re.M)==['persona','time-context','tool-ask-user','tool-web','compaction']
+    assert re.findall('^      - id: (.*)$',rows['preset-trading'],re.M)==['persona','time-context','tool-ask-user','tool-web','tool-market','compaction']
     for setting in ('search','fetch'):
         assert re.search('^          '+setting+': true$',rows['preset-trading'],re.M)
     return len(paths)

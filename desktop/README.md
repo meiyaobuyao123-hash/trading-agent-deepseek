@@ -1,4 +1,10 @@
-# MoneyAgent 0.2.4
+# MoneyAgent 0.3.0
+
+## 查询公开行情
+
+打开 Agent 后可问“BTC 一小时线最近的 RSI 是多少”或“比较币安现货与永续的 ETH 报价”。默认查 Hyperliquid 主市场永续。显式指定币安后支持 BTC、ETH、SOL、BNB、XRP、DOGE、ADA、AVAX、LINK、LTC 的 USDT 现货和标准 U 本位永续。现货用最新成交价，永续用标记价。盘口覆盖不够、尚未收盘、时间缺失、暂不支持或查询失败时应明确说明。无需提供交易所凭据。
+
+网页和客户端共用同一行情进程。公开行情不提供账户、下单、策略、提醒接口。不要用网页搜索数字填补查询失败，也不要用两个计价币的价差推断可执行收益。详见 [ADR 0014](../docs/decisions/0014-public-market.md)。
 
 ## 在本机浏览器打开
 
@@ -8,14 +14,14 @@
 
 ## 构建与测试
 
-需在 dist 下保留 0.2.2-task15 的旧名应用和 0.2.3 的 MoneyAgent.app 作为只读基线。缺少对照包或比对失败会阻止打包。已准备好锁定依赖的本机可以执行 `python3 -B scripts/build.py --cached --app-only` 构建并校验应用，省略 `--app-only` 才制作磁盘映像。双入口验证使用独立测试包和全新的合成目录。构建后在 desktop 下运行 `DSH_UI_SEPARATE_TARGET=1 python3 -B scripts/test-portal.py`。具体构建步骤和条件见总仓库任务 2 报告。
+需在 dist 下保留 0.2.2-task15 的旧名应用和 0.2.3 的 MoneyAgent.app 作为只读基线。缺少对照包或比对失败会阻止打包。已准备好锁定依赖的本机可以执行 `python3 -B scripts/build.py --cached --app-only` 构建并校验应用，省略 `--app-only` 才制作磁盘映像。双入口验证使用独立测试包和全新的合成目录。构建后在 desktop 下运行 `DSH_UI_SEPARATE_TARGET=1 python3 -B scripts/test-portal.py`。运行 `node --test scripts/test-web-units.mjs` 可离线验证网页入口，构建和隔离条件见总仓库 `docs/reports/step-1a-final.md`。
 
 ## 运行组件
 
 个人交易研究助手，基于 DeepSeek Harness。应用标识保持 `com.wenruiwei.tradingagent.deepseek`，测试版 `MoneyAgent Test` 沿用独立的 .test 标识。
 当前壳层固定浅色。新图标和名称通过打包配置、官方槽位和语言扩展实现。独立部署的 3080 网页未改动。内页浏览器标题和服务就绪检查仍用 DeepSeek Harness。
 
-从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.2.4_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。先由用户退出并手动移走旧 App，再安装新 App。不要同时启动两个版本，勿删除数据目录或钥匙串。
+从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.3.0_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。本轮只生成文件，安装需另行确认。不要同时启动两个版本，勿删除数据目录或钥匙串。
 
 品牌复核按顺序运行 `python3 -B scripts/check-brand.py`、`python3 -B scripts/test-brand.py --brand`、`python3 -B scripts/test-isolation.py` 和 `python3 -B scripts/test-upgrade.py`。须先构建独立 m1-test 包和合成助手。本轮使用 `DSH_UI_SEPARATE_TARGET=1` 和 `target/ui-review`。旧版 `--baseline` 只能在保留改名前的隔离测试包和相配的合成助手时运行，切勿替换为正式版。
 
@@ -25,7 +31,7 @@
 
 先确认没有系统授权对话框占据前台、正式版已退出，再运行 `python3 -B -u scripts/test-upgrade.py quit close`。两条窗口检查通过后，使用同一次编译的合成探针在旧路径创建本轮随机项、新路径禁止交互地读取，再从旧路径清理。三个状态均应为 0，隔离-10 应为“一致”。若读取失败，记录状态并停下。测试从不要求授权访问已有条目。
 
-当前客户端单独使用 Harness 0.3.0-rc.4、Node 24.24.0 和 trading 预设。新会话仅有澄清问题、搜索、读网页三项工具。没有交易或行情工具。构建与隔离验收见下文和 [ADR 0010](../docs/decisions/0010-trading-profile.md)。旧 3080 部署保持独立，以下早期版本记录不代表当前验收步骤。
+当前客户端单独使用 Harness 0.3.0-rc.4、Node 24.24.0 和 trading 预设。新会话有澄清问题、搜索、读网页、行情概览、K 线、盘口和资金费率七项工具。没有交易执行工具。构建与隔离验收见下文和 [ADR 0010](../docs/decisions/0010-trading-profile.md)。旧 3080 部署保持独立，以下早期版本记录不代表当前验收步骤。
 
 # 0.2.0新增：独立导航和只读资产
 

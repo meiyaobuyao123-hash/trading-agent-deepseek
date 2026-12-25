@@ -1,4 +1,5 @@
 mod trading;
+mod market;
 mod portal;
 mod links;
 #[cfg(feature="m1-test")]
@@ -22,6 +23,7 @@ use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WebviewBui
 
 struct DesktopState {
     child: Mutex<Option<Child>>,
+    public_market: Mutex<Option<market::Channel>>,
     stopping: AtomicBool,
     port: AtomicU16,
     error: Mutex<Option<(String, String)>>,
@@ -105,6 +107,7 @@ fn terminate_tree(mut child: Child) {
 fn stop(state: &DesktopState) {
     state.stopping.store(true, Ordering::SeqCst);
     if let Some(child) = state.child.lock().unwrap().take() { terminate_tree(child); }
+    drop(state.public_market.lock().unwrap().take());
 }
 
 fn show_error(app: &tauri::AppHandle, message: &str, log: &Path) {
@@ -188,12 +191,16 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         ("TMPDIR", "tmp"), ("COREPACK_HOME", "cache/corepack"),
         ("npm_config_cache", "cache/npm"),
     ] { command.env(key, data.join(directory)); }
+    let mut market=market::Channel::attach(&mut command).map_err(|_| "无法建立行情管道")?;
+    market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;
     let child = command.spawn().map_err(|e| format!("无法启动自带 Node：{e}"))?;
+    drop(command);
     let pid = child.id();
     {
         let mut slot = state.child.lock().unwrap();
         if state.stopping.load(Ordering::SeqCst) { terminate_tree(child); return Ok(()); }
         *slot = Some(child);
+        *state.public_market.lock().unwrap()=Some(market);
     }
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut loaded = false;
@@ -229,6 +236,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     // WebView 继续存在时检测后端异常退出，避免静默留下失效页面。
     while !state.stopping.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(500));
+        if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&node,&resources);}
         let mut slot = state.child.lock().unwrap();
         if let Some(child) = slot.as_mut() {
             if child.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -319,7 +327,7 @@ fn main() {
             }
             app.manage(portal::Portal::new());
             app.manage(trading::Broker::start(&resources,&data)?);
-            let state=Arc::new(DesktopState{child:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
+            let state=Arc::new(DesktopState{child:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
             app.manage(state.clone());
             portal::start_clock(app.handle().clone(),state.clone());
             let page=state.clone();
@@ -363,7 +371,7 @@ fn main() {
                 if let (Some(page),Some(shell))=(page,app.get_webview("shell")){let _=shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:navigate',{{detail:{}}}))",serde_json::to_string(page).unwrap()));}
             });
             let handle=app.handle().clone();
-            thread::spawn(move||{if let Err(error)=launch(handle.clone(),state.clone(),data.clone(),resources){if !state.stopping.load(Ordering::SeqCst){show_error(&handle,&error,&data.join("logs"));if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}}}});
+            thread::spawn(move||{if let Err(error)=launch(handle.clone(),state.clone(),data.clone(),resources){if !state.stopping.load(Ordering::SeqCst){show_error(&handle,&error,&data.join("logs"));if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}drop(state.public_market.lock().unwrap().take());}}});
             Ok(())
         }).on_window_event(|window,event|{
             if let tauri::WindowEvent::CloseRequested{api,..}=event{

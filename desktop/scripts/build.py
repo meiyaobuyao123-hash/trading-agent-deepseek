@@ -152,6 +152,8 @@ def main():
         node=BUILD/('node-v'+spec['version']+'-'+spec['platform'])/'bin/node'
         env.update(CARGO_NET_OFFLINE='true',PATH=str(node.parent)+os.pathsep+env['PATH'])
         if node.read_bytes()!=(resources/'node/bin/node').read_bytes():raise SystemExit('Node 不一致')
+        for item in ['desktop-entry.mjs','trading/trading.patch.yml','trading/trading-tools.mjs']:
+            shutil.copy2(ROOT/'runtime'/item,resources/'harness'/item)
         run([node,ROOT/'scripts/frontend.mjs'],env)
         build_exchange_helper(env,resources/'trading')
     else:

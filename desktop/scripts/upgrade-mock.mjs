@@ -76,8 +76,17 @@ const {loadLayeredEnv}=await pkg('dsh-app-boot');
 let app;
 try{
   stage('boot');
+  const market=['fresh','upgrade'].includes(phase);
+  let template=join(dirname(entry),'trading/trading.patch.yml');
+  if(market){
+    const root=dirname(template);
+    const src=readFileSync(template,'utf8').replace('__MARKET_PLUGIN_URL__',pathToFileURL(join(root,'trading-tools.mjs')).href)
+      .replace('./brand/lib/index.js',JSON.stringify(pathToFileURL(join(root,'brand/lib/index.js')).href));
+    template=join(state,phase+'-trading.yml');
+    writeFileSync(template,src,{flag:'wx',mode:0o600});
+  }
   app=await runProfile({environment:loadLayeredEnv('dsh'),profile:'web',
-    patchFiles:product?[join(dirname(entry),'trading/trading.patch.yml')]:[],
+    patchFiles:product?[template]:[],
     args:['--host','127.0.0.1','--port','0','--no-open']});
   const {ctx}=app;
   await ctx.get('loader')?.await();
@@ -119,7 +128,7 @@ try{
     }
     verify(result.received&&result.auth,'synthetic-auth');
     verify(result.reply,'reply');
-    if(product)verify(result.tools.join(',')==='ask_user_question,web_fetch,web_search','tool-roster');
+    if(product)verify(result.tools.join(',')===(market?'ask_user_question,market_candles,market_funding_history,market_orderbook,market_overview,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
   }
   await sleep(1300);
   if (phase==='upgrade')verify(!existsSync(join(state,'mcp-started')),'mcp-block');

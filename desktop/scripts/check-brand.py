@@ -44,13 +44,21 @@ def verify_exchange_helper(current_runtime=None):
     print('exchange-helper identical', current.stat().st_size, digest(current))
 
 
+def market_inventory(path):
+    previous=inventory(DESKTOP/'dist/0.2.3/MoneyAgent.app/Contents/Resources/runtime/harness')
+    new=inventory(path)
+    assert len(previous)==43469
+    assert set(new)==set(previous)|{'trading/trading-tools.mjs'}
+    assert {k for k in previous if previous[k]!=new[k]}=={patch,'desktop-entry.mjs'}
+    for k in (patch,'desktop-entry.mjs','trading/trading-tools.mjs'):
+        assert new[k]==('file',digest(DESKTOP/'runtime'/k)),k
+    print('0.2.3 Harness identical 43467, updated entry + preset, added trading-tools')
+    return previous
+
 def verify():
     verify_exchange_helper()
     old = inventory(ref)
-    new = inventory(bundle)
-    task18=inventory(DESKTOP/'dist/0.2.3/MoneyAgent.app/Contents/Resources/runtime/harness')
-    assert len(task18)==43469 and new==task18,'Harness 与 0.2.3 不一致'
-    print('0.2.3 Harness identical',len(new))
+    new = market_inventory(bundle)
     assert len(old) == 43466
     assert not old.keys()-new.keys(), '缺少原有路径'
     assert new.keys()-old.keys() == extra, '新增项不匹配'
@@ -66,7 +74,7 @@ def verify():
         assert target.count(a.encode())==1
         target = target.replace(a.encode(),b.encode())
     assert new[patch][0]=='file'
-    assert target==(bundle/patch).read_bytes()==(DESKTOP/'runtime'/patch).read_bytes()
+    assert target==(DESKTOP/'dist/0.2.3/MoneyAgent.app/Contents/Resources/runtime/harness'/patch).read_bytes()
     print('baseline',len(old),'identical',len(old)-1,'patch',new[patch][1])
     print(''.join(difflib.unified_diff(raw.decode().splitlines(True),target.decode().splitlines(True),
                                        'task15/'+patch,'0.2.3/'+patch)))
@@ -79,7 +87,7 @@ def verify():
     assert 'scripts' not in json.loads((bundle/'trading/brand/package.json').read_bytes())
     info=plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
     assert info['CFBundleIdentifier']+'.test'==TEST_ID
-    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.2.4'
+    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.3.0'
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
     assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'

@@ -54,7 +54,7 @@ def check(runtime,web=None):
         require((web/path).read_bytes()==(ROOT/'frontend'/('trading.css' if path=='style.css' else path)).read_bytes(),path+' 不一致')
     patch=(runtime/'harness/trading/trading.patch.yml').read_text()
     require(re.findall(r'^    - id: preset-(.+)$',patch,re.M)==methods['presets'],'预设不一致')
-    require(re.findall(r'^          - id: tool-(.+)$',patch,re.M)==['ask-user','web'] and
+    require(re.findall(r'^          - id: tool-(.+)$',patch,re.M)==['ask-user','web','market'] and
             'search: true\n              fetch: true' in patch and
-            methods['tools']==['ask_user_question','web_fetch','web_search'],'工具不一致')
+            methods['tools']==["ask_user_question","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"],'工具不一致')
     require('<title>MoneyAgent</title>' in (web/'index.html').read_text(),'标签名称错误')

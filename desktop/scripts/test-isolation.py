@@ -166,10 +166,10 @@ def checks(runs):
         print(item['test'],'passed',item.get('attempts',''),flush=True)
     report('trading-core 单元测试')
     result=run([NODE,'node_modules/vitest/vitest.mjs','run','--no-file-parallelism'],cwd=CORE)
-    assert re.search(r'Tests\s+33 passed',result),'原有 33 项未全部运行'
+    assert int(re.search(r'Tests\s+(\d+) passed',result)[1])>=116,'核心测试数量不完整（包括原有 33 项）'
     report('显示格式单元测试')
     formats=run([NODE,'node_modules/vitest/vitest.mjs','run','--root','packages/ui','--no-file-parallelism'],cwd=CORE)
-    assert re.search(r'Tests\s+3 passed',formats),'显示格式单元测试不完整'
+    assert int(re.search(r'Tests\s+(\d+) passed',formats)[1])>=9,'显示格式单元测试不完整'
     report('发行资源、无测试参数、独立 Harness、可选模块')
     run([*PY,'scripts/check-packaged-runtime.py'])
     report('合成 Broker 设置重启')

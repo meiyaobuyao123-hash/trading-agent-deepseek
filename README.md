@@ -1,11 +1,11 @@
 # MoneyAgent
 
-基于 DeepSeek Harness 的 Mac 个人交易研究助手。0.2.4 使用 Harness 0.3.0-rc.4、随包 Node 24.24.0。聊天页通过本地品牌插件展示 MoneyAgent，模型和账号服务仍由 DeepSeek 提供。当前预设只开放澄清问题、搜索和读网页。连接和资产页只读，不提供下单、策略执行或提醒。
+基于 DeepSeek Harness 的 Mac 个人交易研究助手。0.3.0 使用 Harness 0.3.0-rc.4、随包 Node 24.24.0。聊天页通过本地品牌插件展示 MoneyAgent，模型和账号服务仍由 DeepSeek 提供。当前预设开放澄清问题、搜索、读网页和[四个公开行情工具](docs/decisions/0014-public-market.md)。连接和资产页只读，不提供下单、策略执行或提醒。
 
 - [构建与隔离测试](desktop/README.md) · [路线图](docs/roadmap.md) · [品牌扩展决定](docs/decisions/0012-moneyagent-brand.md)
 - 升级兼容性检查保留 exchange-helper 的旧内部名称和二进制内容，合成探针已验证改名后跨路径读取。真实连接仍须由用户自行核对。
-- 当前机器已安装并正常退出 0.2.3。0.2.4 仅作隔离验收，不替换已安装的版本。
-- 0.2.4 在设置的“网页版”或菜单中打开同一服务。浏览器标签为 MoneyAgent，关闭窗口后从 Dock 恢复，⌘Q 结束服务。旧 3080 独立运行。见 [本机网页入口](docs/decisions/0013-local-web-entry.md)。
+- 当前机器已安装并正常退出 0.2.3。0.2.4 和 0.3.0 仅作隔离验收，不替换已安装的版本。
+- 从 0.2.4 开始，在设置的“网页版”或菜单中打开同一服务。浏览器标签为 MoneyAgent，关闭窗口后从 Dock 恢复，⌘Q 结束服务。旧 3080 独立运行。见 [本机网页入口](docs/decisions/0013-local-web-entry.md)。
 
 ## 历史说明 · 0.2.0 的只读连接与资产
 
