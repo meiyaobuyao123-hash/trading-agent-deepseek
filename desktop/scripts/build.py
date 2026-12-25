@@ -83,6 +83,7 @@ def prepare(env):
     shutil.copytree(ROOT / 'runtime/node_modules', harness / 'node_modules', symlinks=True)
     for name in ['package.json', 'package-lock.json', 'desktop-entry.mjs']:
         shutil.copy2(ROOT / 'runtime' / name, harness / name)
+    shutil.copytree(ROOT / 'runtime/trading', harness / 'trading')
     (resources / 'node/bin').mkdir(parents=True, exist_ok=True)
     shutil.copy2(node, resources / 'node/bin/node')
     shutil.copy2(unpacked / 'LICENSE', resources / 'node/LICENSE')
@@ -122,12 +123,14 @@ def main():
     output = ROOT / 'dist'
     output.mkdir(exist_ok=True)
     dmg = output / (app_name + '_' + config['version'] + '_aarch64.dmg')
+    if dmg.exists():
+        raise SystemExit('保留已有 DMG，拒绝覆盖')
     staging = BUILD / 'dmg-root'
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir()
     run(['/bin/cp', '-a', '-c', app, staging / app.name], env)
-    run(['/usr/bin/hdiutil', 'create', '-ov', '-volname', app_name, '-srcfolder', staging, '-format', 'UDZO', dmg], env)
+    run(['/usr/bin/hdiutil', 'create', '-volname', app_name, '-srcfolder', staging, '-format', 'UDZO', dmg], env)
     print('应用：', app)
     print('磁盘映像：', dmg)
 

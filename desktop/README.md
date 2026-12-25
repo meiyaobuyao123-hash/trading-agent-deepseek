@@ -1,3 +1,7 @@
+# 内部对照版 0.2.2
+
+当前客户端单独使用 Harness 0.3.0-rc.4、Node 24.24.0 和 trading 预设。新会话仅有澄清问题、搜索、读网页三项工具。没有交易或行情工具。构建与隔离验收见下文和 [ADR 0010](../docs/decisions/0010-trading-profile.md)。旧 3080 部署保持独立，以下早期版本记录不代表当前验收步骤。
+
 # 0.2.0新增：独立导航和只读资产
 
 
@@ -31,7 +35,7 @@
 bash scripts/build-mac.sh
 ```
 
-构建时需要网络。脚本依次校验官方 Node `24.12.0 darwin-arm64` 的 SHA-256、按锁文件安装 `@deepseek-ai/dsh@0.2.2-rc.1` 与 Tauri CLI、实际启动 PTY 测试程序检查原生模块兼容性、构建 `.app`，最后使用系统 `hdiutil` 生成压缩 `.dmg`。首次准备后续构建所需的下载和编译缓存均在本目录 `.build/` 与 `target/` 内。
+构建时需要网络。脚本依次校验官方 Node `24.24.0 darwin-arm64` 的 SHA-256、按锁文件安装 `@deepseek-ai/dsh@0.3.0-rc.4` 与 Tauri CLI、实际启动 PTY 测试程序检查原生模块兼容性、构建 `.app`，最后使用系统 `hdiutil` 生成压缩 `.dmg`。首次准备后续构建所需的下载和编译缓存均在本目录 `.build/` 与 `target/` 内。
 
 产物：
 
@@ -106,7 +110,7 @@ WebView 使用非持久化浏览器存储；设置的持久化由 Harness 的文
 
 ## 无密钥发行诊断
 
-App可执行文件支持 `--diagnostic-no-key`，使用本App数据目录内独立的 `diagnostics/` 子目录，不导入用户配置或会话。Claude不读取模型Key；DeepSeek使用全新官方profile，不导入已有Key。诊断时不填写凭据、不发送模型请求。正式打开App继续使用原数据目录；不要删除用户的正式数据。两端交易所页面外观由共享设置控制，DeepSeek原版Harness的外观仍在它自己的原版设置中独立管理。
+固定诊断目录可能已有账户文件。自动测试只允许全新独立测试根和测试标识，禁止启动正式 App 或使用 `--diagnostic-no-key`。
 
 ## M1验收记录
 
@@ -116,16 +120,23 @@ App可执行文件支持 `--diagnostic-no-key`，使用本App数据目录内独�
 
 正常退出旧实例后再替换/打开新包；单实例机制不会热更新已经运行的工具或网页。App 放在带有另一套 node_modules 的源码目录中时，现通过 `file-test-existence` 隐藏白名单外依赖，避免官方可选依赖扫描借用父目录。原有文件、网络与钥匙串隔离不放宽，内置 Harness 仍为 0.2.2-rc.1，见[ADR0009](../docs/decisions/0009-bundled-dependency-discovery.md)。
 
-无 Key 回归的准备命令（在 desktop/ 下，用现有锁文件与缓存，不重装依赖）：
+## 当前隔离回归
+
+在 desktop 下完成构建并保留旧版 `dist/0.2.0/DeepSeek Trading Agent.app`，退出正式版。以下步骤使用独立测试 App 和已准备的构建缓存。请串行运行，失败先看汇总，避免反复启动。测试包含自建临时钥匙串项、公开 HTTPS 对照、合成 Broker、独立浏览器与本地替身模型。
 
 ```sh
-node scripts/frontend.mjs --m1-test
-CARGO_HOME="$PWD/.build/cargo" CARGO_TARGET_DIR="$PWD/target" CARGO_NET_OFFLINE=true \
-  .build/node-v24.12.0-darwin-arm64/bin/node node_modules/@tauri-apps/cli/tauri.js \
-  build --debug --features m1-test --config src-tauri/tauri.test.conf.json \
-  --target aarch64-apple-darwin --bundles app --no-sign --no-binary-patching --ci -- --locked
-node scripts/test-web-regression.mjs
-node scripts/frontend.mjs
+set -eu
+export CARGO_HOME="$PWD/.build/cargo" CARGO_TARGET_DIR="$PWD/target" CARGO_NET_OFFLINE=true; if ! command -v cargo >/dev/null; then . "$HOME/.cargo/env"; fi
+nodebin="$(python3 -B -c 'import sys;sys.path.insert(0,"scripts");from test_paths import NODE;print(NODE)')"
+export PATH="$(dirname "$nodebin"):$PATH"
+trap '"$nodebin" scripts/frontend.mjs' EXIT
+"$nodebin" scripts/prepare-test-fixture.mjs
+"$nodebin" scripts/frontend.mjs --m1-test
+"$nodebin" node_modules/@tauri-apps/cli/tauri.js build --debug --features m1-test --config src-tauri/tauri.test.conf.json --target aarch64-apple-darwin --bundles app --no-sign --no-binary-patching --ci -- --locked
+"$nodebin" scripts/frontend.mjs
+trap - EXIT
+python3 -B -u scripts/test-isolation.py
+python3 -B -u scripts/test-upgrade.py
 ```
 
-必须带测试配置，否则 automation 窗口与 test_agent_status 会被正式能力清单正确拒绝。测试脚本使用全新 web-regression 子目录，禁止改用会清空既有 m1-validation 的原始 onPrepare。测试完成恢复前端生产模式；正式构建不使用 m1-test 或 tauri.test.conf.json。
+`test-upgrade.py` 也可分别带 `quit`（版本往返及应用切换、退出）和 `close`（设置页及关窗）执行。只在合成目录中测试。不要手动指定已有的数据目录。测试完成后保留失败现场，最多三个目录。

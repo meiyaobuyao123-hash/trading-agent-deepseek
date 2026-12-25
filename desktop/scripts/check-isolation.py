@@ -30,7 +30,7 @@ def main():
                              ('core',CORE,['scripts','packages/core/test','packages/ui/test'])]:
         for sub in folders:
             for p in (base/sub).rglob('*'):
-                if p.suffix not in ('.rs','.js','.mjs','.ts','.tsx','.sh','.swift','.py','.cjs','.command') or p.is_symlink():
+                if p.suffix not in ('.rs','.m','.js','.mjs','.ts','.tsx','.sh','.swift','.py','.cjs','.command') or p.is_symlink():
                     continue
                 seen.update(check(name+'/'+str(p.relative_to(base)),p.read_text()))
     if set(exceptions)!=seen:

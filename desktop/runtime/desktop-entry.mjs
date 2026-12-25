@@ -1,8 +1,9 @@
-// 只适配进程生命周期；仍运行官方 web profile，不覆盖权限或沙箱设置。
+// 使用官方 web profile，在最后一层加载产品预设。权限和沙箱由宿主管理。
 import { loadLayeredEnv } from '@deepseek-ai/dsh-app-boot';
 import { runProfile } from '@deepseek-ai/dsh/profile-boot';
 import { writeFile, rename, unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const descriptor = process.env.DSH_DESKTOP_DESCRIPTOR;
 const launchId = process.env.DSH_DESKTOP_LAUNCH_ID;
@@ -27,10 +28,22 @@ try {
   lifecycle = await runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: 'web',
-    patchFiles: [],
+    patchFiles: [fileURLToPath(new URL('./trading/trading.patch.yml', import.meta.url))],
     args: ['--host', '127.0.0.1', '--port', '0', '--no-open'],
   });
   await lifecycle.ctx.get('loader')?.await();
+  const {ctx} = lifecycle;
+  const presets = ctx.get('agentPresets');
+  if (!presets) throw new Error('未加载预设服务');
+  const available = await presets.list();
+  if (available.length !== 1 || available[0].id !== 'trading' || available[0].broken) {
+    throw new Error('交易研究预设异常，已停止启动');
+  }
+  if (presets.defaultId !== 'trading') {
+    // 只更新默认选择，不改旧会话绑定及其他用户设置。
+    await ctx.get('settings').update('agent-preset-registry', {selectedDefault: 'trading'});
+    if (presets.defaultId !== 'trading') throw new Error('无法应用交易研究预设');
+  }
   // 官方 Workspace registry 的首次初始化接口。必须在发布启动描述、
   // 允许 WebView 连接之前完成，防止 Web controller 的 Documents 默认策略先执行。
   const registry = lifecycle.ctx.get('workspaceRegistry');
@@ -44,19 +57,29 @@ try {
     throw new Error('默认工作区不是应用数据目录下的 workspace，请先处理客户端自身的旧测试数据');
   }
   const server = lifecycle.ctx.get('webServer');
-  const connection = lifecycle.ctx.get('connection');
-  if (!server || !connection) throw new Error('Harness 的 Web 服务未就绪');
+  if (!server) throw new Error('Harness 的 Web 服务未就绪');
   const origin = server.getOrigin();
   const url = new URL(origin);
   if (url.hostname !== '127.0.0.1' || url.protocol !== 'http:') {
     throw new Error('Harness 未绑定预期的本机地址');
+  }
+  const entries = [];
+  ctx.emit(server, 'webserver/entry-url', origin, entries);
+  const local = entries.filter(entry => entry.open === true);
+  if (local.length !== 1 || typeof local[0].url !== 'string') {
+    throw new Error('Harness 未提供唯一的本机入口');
+  }
+  const page = new URL(local[0].url);
+  if (page.origin !== url.origin || page.username || page.password || page.pathname !== '/' ||
+      page.searchParams.getAll('token').length !== 1 || !page.searchParams.get('token')) {
+    throw new Error('Harness 入口与本机服务不符');
   }
   const payload = {
     launchId,
     pid: process.pid,
     port: Number(url.port),
     origin,
-    launchUrl: connection.authenticatedUrl(origin),
+    launchUrl: page.href,
     node: process.execPath,
     nodeVersion: process.version,
     workspace: workspace.path,
@@ -66,7 +89,10 @@ try {
   await writeFile(temporary, JSON.stringify(payload), { mode: 0o600 });
   await rename(temporary, descriptor);
 } catch (error) {
-  console.error('桌面 Harness 启动失败：', error);
+  // 上游异常可能含临时地址，拒绝输出整段异常或调用栈。
+  console.error('桌面 Harness 启动失败', error instanceof Error &&
+    /^(?:Harness |默认工作区|未加载预设|交易研究预设|无法应用交易|应用工作区)/.test(error.message)
+    && !/[:/?=&\r\n]/.test(error.message) ? error.message : '请检查内置组件及预设');
   await unlink(descriptor).catch(() => {});
   if (lifecycle) await lifecycle.shutdown.shutdown(1);
   process.exitCode = 1;

@@ -13,6 +13,9 @@ import uuid
 
 DESKTOP = Path(__file__).resolve().parents[1]
 CORE = DESKTOP.parents[1] / 'trading-core'
+NODE_SPEC = json.loads((DESKTOP/'runtime/node-version.json').read_bytes())
+NODE = DESKTOP/'.build'/('node-v'+NODE_SPEC['version']+'-'+NODE_SPEC['platform'])/'bin/node'
+HARNESS_VERSION = json.loads((DESKTOP/'runtime/package.json').read_bytes())['dependencies']['@deepseek-ai/dsh']
 SUPPORT = Path(pwd.getpwuid(os.geteuid()).pw_dir) / 'Library/Application Support'
 TEST_ID = 'com.wenruiwei.tradingagent.deepseek.test'
 BASE = SUPPORT / TEST_ID

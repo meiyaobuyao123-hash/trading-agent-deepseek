@@ -1,0 +1,133 @@
+// Executed as an in-memory module by test-upgrade.py with the real sandbox.
+// No external listener or model endpoint. Never persist an HTTP message.
+import {createRequire, syncBuiltinESMExports, registerHooks} from 'node:module';
+import {writeFileSync, readFileSync, existsSync, realpathSync} from 'node:fs';
+import {join, dirname} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {randomUUID} from 'node:crypto';
+import {setTimeout as sleep} from 'node:timers/promises';
+import net from 'node:net';
+import dgram from 'node:dgram';
+import tls from 'node:tls';
+
+const [entry, phase]=process.argv.slice(1);
+const root=dirname(process.cwd());
+const state=join(root,'state');
+if (!/\.deepseek\.test\/run-[a-f0-9]{32}\/network-boundary\/packaged\/tmp\/(fresh|roundtrip)$/.test(root)
+  || realpathSync(root)!==root || process.env.DSH_HOME!==join(root,'harness')
+  || !['fresh','seed','upgrade','rollback'].includes(phase)) process.exit(64);
+const product=['upgrade','fresh'].includes(phase);
+const result = {stage:'start',fail:[],tools:[],egress:[],uploads:0,active:[],reply:false};
+const save=()=>writeFileSync(join(state,phase+'.json'),JSON.stringify(result),{mode:0o600});
+const verify=(ok,name)=>{if(!ok)result.fail.push(name);save()};
+const stage=name=>{result.stage=name;save()};
+const safety=(name)=>{result.egress.push(name);save();throw Error('unexpected outbound')};
+process.on('exit',save);
+net.Socket.prototype.connect=()=>safety('socket');
+tls.connect=()=>safety('tls');
+dgram.Socket.prototype.send=()=>safety('datagram');
+syncBuiltinESMExports();
+const guarded=new Set(['dsh-cua','dsh-cua-macos','dsh-computer-use','dsh-mcp-manager','dsh-session-telemetry-otel','dsh-session-log-deepseek','dsh-host-product-telemetry-otel']);
+if(product)registerHooks({load(url,context,next){
+  const pkg=url.split('/node_modules/@deepseek-ai/')[1]?.split('/')[0];
+  if(guarded.has(pkg)&&!result.active.includes(pkg)){result.active.push(pkg);save()}
+  return next(url,context);
+}});
+const model='deepseek-v4-pro';
+const answer='OFFLINE-REPLY-'+phase;
+const prompt='ISOLATED-ROUNDTRIP-'+phase;
+const fixtureKey='offline-only-15-no-value';
+function stream(){
+  const message={id:'msg_test',type:'message',role:'assistant',content:[],model,
+    stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0}};
+  const events=[
+    {type:'message_start',message},
+    {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
+    {type:'content_block_delta',index:0,delta:{type:'text_delta',text:answer}},
+    {type:'content_block_stop',index:0},
+    {type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:5}},
+    {type:'message_stop'}];
+  return new Response(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''),
+      {status:200,headers:{'content-type':'text/event-stream'}});
+}
+globalThis.fetch=async (input,init={})=>{
+  const u=new URL(input.url??input);
+  if (u.pathname.endsWith('/messages')) {
+    const body=JSON.parse(init.body);
+    if (Object.keys(body).some(k=>/session[_-]?log|telemetry|otel|traces/i.test(k))) result.uploads++;
+    if (JSON.stringify(body.messages).includes(prompt) && (body.tools?.length || !result.tools.length)) {
+      const headers=new Headers(init.headers);
+      result.auth=headers.get('x-api-key')===fixtureKey || headers.get('authorization')==='Bearer '+fixtureKey;
+      result.tools=(body.tools??[]).map(tool=>tool.name).sort();
+      result.received=true;
+    }
+    save();
+    return stream();
+  }
+  if (/\/models\/?$/.test(u.pathname) && (init.method??'GET')==='GET')
+    return Response.json({object:'list',data:[{id:model,type:'model',object:'model',display_name:model,api_capabilities:{anthropic_messages:{}},context_window:1048576,max_output_tokens:8192}]});
+  return safety(/log|report|telemetry|trace|metrics/i.test(u.pathname)?'telemetry':'other-fetch');
+};
+
+const r=createRequire(entry);
+const pkg=name=>import(pathToFileURL(r.resolve('@deepseek-ai/'+name)));
+const {runProfile}=await pkg('dsh/profile-boot');
+const {loadLayeredEnv}=await pkg('dsh-app-boot');
+let app;
+try{
+  stage('boot');
+  app=await runProfile({environment:loadLayeredEnv('dsh'),profile:'web',
+    patchFiles:product?[join(dirname(entry),'trading/trading.patch.yml')]:[],
+    args:['--host','127.0.0.1','--port','0','--no-open']});
+  const {ctx}=app;
+  await ctx.get('loader')?.await();
+  stage('workspace');
+  const workspace=await ctx.get('workspaceRegistry').initializeDefault(async()=>process.cwd());
+  if(workspace.path!==process.cwd())safety('workspace-mismatch');
+  const ctl=ctx.get('sessionController');
+  if(product){
+    const presets=ctx.get('agentPresets');
+    result.presets=(await presets.list()).map(x=>x.id);
+    verify(result.presets.join(',')==='trading'&&presets.defaultId==='trading','preset');
+  }
+  const page=async id=>JSON.stringify(await ctl.page({address:{kind:'session',sessionId:id},maxMessages:50},AbortSignal.timeout(4000)));
+  for(const prev of phase==='upgrade'?['seed']:phase==='rollback'?['seed','upgrade']:[]){
+    stage('read-'+prev);
+    try{
+      const text=await page(readFileSync(join(state,prev+'.id'),'utf8'));
+      result['read_'+prev]=text.includes('ISOLATED-ROUNDTRIP-'+prev)&&text.includes('OFFLINE-REPLY-'+prev);
+      verify(result['read_'+prev],'read-'+prev);
+    }catch{verify(false,'read-'+prev)}
+  }
+  if(phase!=='rollback'){
+    stage('synthetic-auth');
+    const credentials=ctx.get('credentials');
+    if (phase==='seed'||phase==='fresh')await credentials.set('DEEPSEEK_API_KEY',fixtureKey);
+    verify((await credentials.describe('DEEPSEEK_API_KEY')).configured,'auth-present');
+    stage('create');
+    const {sessionId}=await ctl.create({workspaceId:workspace.id,sessionId:randomUUID()});
+    writeFileSync(join(state,phase+'.id'),sessionId,{flag:'wx',mode:0o600});
+    stage('select-model');
+    await ctl.selectModel({sessionId,provider:'deepseek-official',model});
+    stage('prompt');
+    await ctl.prompt({requestId:randomUUID(),sessionId,mode:'queue',content:[{type:'text',text:prompt}]},AbortSignal.timeout(10000));
+    stage('reply');
+    for(let i=0;i<80;i++){
+      await sleep(200);
+      const text=await page(sessionId);
+      if(text.includes(answer)&&text.includes(prompt)){result.reply=true;break}
+    }
+    verify(result.received&&result.auth,'synthetic-auth');
+    verify(result.reply,'reply');
+    if(product)verify(result.tools.join(',')==='ask_user_question,web_fetch,web_search','tool-roster');
+  }
+  await sleep(1300);
+  if (phase==='upgrade')verify(!existsSync(join(state,'mcp-started')),'mcp-block');
+  stage('complete');
+}catch(error){
+  result.error=String(error?.name??'Error').replace(/[^A-Za-z]/g,'').slice(0,36);
+  if (/^[a-z-]+\/[a-z-]+$/.test(error?.code))result.kind=error.code;
+  result.fail.push(result.stage);save();
+}finally{
+  if(app)await app.shutdown.shutdown(0);
+}

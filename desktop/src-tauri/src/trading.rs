@@ -134,7 +134,11 @@ pub fn resize(app:&tauri::AppHandle){
         }
     }
 }
-pub fn ready(app:&tauri::AppHandle){if let Some(shell)=app.get_webview("shell"){let _=shell.eval("window.agentStatus?.('ready')");}}
+pub fn ready(app:&tauri::AppHandle){
+    if let Some(shell)=app.get_webview("shell"){let _=shell.eval("window.agentStatus?.('ready')");}
+    #[cfg(feature="m1-test")]
+    crate::test_isolation::exercise_window(app);
+}
 
 #[cfg(feature="m1-test")]
 #[tauri::command]
@@ -234,7 +238,8 @@ mod profile_tests {
         let outside = fixture.join("node_modules/synthetic/package.json");
         for file in [&inside, &outside] { fs::create_dir_all(file.parent().unwrap()).unwrap(); fs::write(file, b"SYNTHETIC_PACKAGE").unwrap(); }
         fs::create_dir_all(data.join("workspace")).unwrap();
-        let node = root.join(".build/node-v24.12.0-darwin-arm64/bin/node").canonicalize().unwrap();
+        let spec: Value = serde_json::from_str(include_str!("../../runtime/node-version.json")).unwrap();
+        let node = root.join(format!(".build/node-v{}-{}/bin/node",spec["version"].as_str().unwrap(),spec["platform"].as_str().unwrap())).canonicalize().unwrap();
         let home = PathBuf::from(std::env::var("HOME").unwrap());
         let script = r#"const fs=require('node:fs');const [inside,outside]=process.argv.slice(1);
 let blocked=false;try{fs.readFileSync(outside)}catch(e){blocked=e.code==='EPERM'||e.code==='EACCES'}
@@ -268,6 +273,11 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
         for name in HARNESS_DATA_DIRECTORIES { fs::create_dir_all(isolated.join(name)).unwrap(); }
         let bundled = profile(&isolated, &home, &runtime.join("node/bin/node"), &runtime.join("harness"));
         fs::write(root.join("packaged.sb"), bundled).unwrap();
+        if std::env::var_os("DSH_TEST_UPGRADE").is_some() {
+            let old = desktop.join("dist/0.2.0/DeepSeek Trading Agent.app/Contents/Resources/runtime").canonicalize().unwrap();
+            let previous = profile(&isolated, &home, &old.join("node/bin/node"), &old.join("harness"));
+            fs::write(root.join("previous.sb"), previous).unwrap();
+        }
         fs::write(root.join("fixture.json"), serde_json::to_vec_pretty(&serde_json::json!({"data":data,"node":node,"resources":resources})).unwrap()).unwrap();
     }
     #[test]

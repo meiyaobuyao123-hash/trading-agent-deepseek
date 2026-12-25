@@ -83,3 +83,25 @@ pub fn prepare() -> Result<(), &'static str> {
     }
     LAUNCH.set(Launch{data,broker}).map_err(|_|"already initialized")
 }
+
+#[cfg(feature="m1-test")]
+pub fn exercise_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    static START: std::sync::Once = std::sync::Once::new();
+    let quit = match std::env::var("DSH_TEST_ACTION").as_deref() {
+        Ok("quit") => true,
+        Ok("close") => false,
+        _ => return,
+    };
+    START.call_once(|| {
+        assert!(app.get_webview("agent").is_some());
+        let data = LAUNCH.get().unwrap().data.join("runtime");
+        let window = app.get_window("shell").unwrap();
+        let path = std::ffi::CString::new(data.as_os_str().as_encoded_bytes()).unwrap();
+        extern "C" {
+            fn test_window_cycle(shell:*mut std::ffi::c_void, path:*const std::ffi::c_char, quit:bool);
+        }
+        // Only our own main-thread AppKit window, never global keyboard events.
+        unsafe { test_window_cycle(window.ns_window().unwrap(),path.as_ptr(),quit); }
+    });
+}

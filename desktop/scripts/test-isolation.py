@@ -12,7 +12,7 @@ from test_paths import (DESKTOP, BROKER, CORE, RELEASE, Runs, TEST_ID, fresh_pat
 
 if not __debug__:
     sys.exit('禁止关闭断言')
-NODE = DESKTOP/'.build/node-v24.12.0-darwin-arm64/bin/node'
+from test_paths import NODE
 CARGO = ['cargo','test','--manifest-path','src-tauri/Cargo.toml','--locked']
 PY = [sys.executable,'-B']
 STEP = '初始化'
@@ -37,7 +37,7 @@ def run(argv, cwd=DESKTOP, **extra):
     for line in clean.splitlines():
         if re.search('cookie|token|authorization|session id|password|secret|passphrase|credential|launchurl|authurl',line,re.I):
             continue
-        if proc.returncode and not re.search('connections.json|0x[0-9A-Fa-f]{12,}|[?&].*=',line) or re.search(r'test result:|^test .+ \.\.\. (ok|ignored)|\bpassed\b|passing|appExited|denied|隔离|^发行|^本次|^packaged|loaded$',line):
+        if proc.returncode and not re.search('connections.json|0x[0-9A-Fa-f]{12,}|[?&].*=',line) or re.search(r'test result:|^test .+ \.\.\. (ok|ignored)|\bpassed\b|passing|appExited|denied|隔离|^发行|^本次|^packaged|loaded$|^negative |^unexpected ',line):
             print(line[:280],flush=True)
     if proc.returncode:
         raise RuntimeError('命令退出码 '+str(proc.returncode))
@@ -136,6 +136,8 @@ def security(runs):
 def checks(runs):
     report('静态正式标识检查及负例')
     run([*PY,'scripts/check-isolation.py'])
+    report('产品补丁合并与未知组件负例')
+    run([*PY,'scripts/check-trading-profile.py'])
     report('测试版参数和路径负例')
     reject_invalid(runs)
     report('Rust 常规测试')
