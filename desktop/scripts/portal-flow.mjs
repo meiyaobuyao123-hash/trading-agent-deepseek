@@ -288,7 +288,7 @@ async function chat(frame){
   assert.deepEqual(tools,roster.tools);console.log('tools',tools);
   await frame.getByText('双端同步验收通过',{exact:true}).first().waitFor();
   await until(()=>existsSync(file('market-reply.json')));
-  assert.deepEqual(JSON.parse(readFileSync(file('market-reply.json'))),{price:true,source:true});
+  assert.deepEqual(JSON.parse(readFileSync(file('market-reply.json'))),{price:true,source:true,units:true,zoned:true});
   stage('session-observer');
   await until(async()=>(await native('find')).found,12000);
   assert.equal((await control('status')).loads,2);
@@ -300,6 +300,12 @@ async function chat(frame){
     await until(()=>existsSync(file('public-link')));
     assert.equal(readFileSync(file('public-link'),'utf8'),target);
     console.log('Mac external link intercepted');
+    for(const [cmd,expected] of [['link-denied','blocked'],['link-failure','failed']]){
+      await sleep(200);
+      await control(cmd);
+      await until(async()=> (await native('link-notice'))[expected]===true,3500);
+      console.log('link notice visible',expected);
+    }
   }catch(err){console.log('FAILED chat link mac',err.name);process.exitCode=1;}
   stage('chat link web');
   let destination='';
@@ -316,7 +322,7 @@ async function chat(frame){
   console.log('web external link intercepted');
   stage('Mac quote');
   await control('macquote');await until(()=>existsSync(file('desktop-reply.json')),16000);
-  assert.deepEqual(JSON.parse(readFileSync(file('desktop-reply.json'))),{price:true,source:true});
+  assert.deepEqual(JSON.parse(readFileSync(file('desktop-reply.json'))),{price:true,source:true,units:true,zoned:true});
   const brokers=readFileSync(file('public-instance'),'utf8').trim().split('\n');
   assert.equal(new Set(brokers).size,1);
   console.log('Mac ETH / web BTC returned by one public process');

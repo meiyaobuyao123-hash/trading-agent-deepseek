@@ -80,7 +80,7 @@ try{
   let template=join(dirname(entry),'trading/trading.patch.yml');
   if(market){
     const root=dirname(template);
-    const src=readFileSync(template,'utf8').replace('__MARKET_PLUGIN_URL__',pathToFileURL(join(root,'trading-tools.mjs')).href)
+    let src=readFileSync(template,'utf8').replace('__MARKET_PLUGIN_URL__',pathToFileURL(join(root,'trading-tools.mjs')).href)
       .replace('./brand/lib/index.js',JSON.stringify(pathToFileURL(join(root,'brand/lib/index.js')).href));
     template=join(state,phase+'-trading.yml');
     writeFileSync(template,src,{flag:'wx',mode:0o600});
@@ -90,6 +90,20 @@ try{
     args:['--host','127.0.0.1','--port','0','--no-open']});
   const {ctx}=app;
   await ctx.get('loader')?.await();
+  if(phase==='fresh'){
+    // Install at the root after profile loading so a disabled optional
+    // profile entry cannot turn this negative control into a false positive.
+    stage('global-registration');
+    const {defineTool}=await pkg('dsh-tools');
+    await ctx.plugin({name:'global-tools-probe',inject:['tools'],apply(global){
+      global.tools.register(defineTool({name:'synthetic_global_probe',host:'independent',
+        description:'Offline canary',parameters:{},isConcurrencySafe:()=>true,
+        output:{schema:{type:'object',additionalProperties:false,properties:{}},render:()=>[]},execute:()=>({})}));
+      result.globalProbe=true;
+    }});
+    for(let i=0;i<50&&!result.globalProbe;i++)await sleep(20);
+    verify(result.globalProbe,'register-global-tool');
+  }
   stage('workspace');
   const workspace=await ctx.get('workspaceRegistry').initializeDefault(async()=>process.cwd());
   if(workspace.path!==process.cwd())safety('workspace-mismatch');

@@ -44,7 +44,9 @@ globalThis.fetch=async(input,init={})=>{
     const message={id:'msg_test',type:'message',role:'assistant',content:[],model,
       stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0}};
     const tool=requested&&!completed;
-    if(completed)signal(desktop?'desktop-reply.json':'market-reply.json',{price:transcript.includes(desktop?'3000':'50000'),source:transcript.includes('hyperliquid')});
+    if(completed)signal(desktop?'desktop-reply.json':'market-reply.json',{price:transcript.includes(desktop?'3000':'50000'),source:transcript.includes('hyperliquid'),
+      units:/"ratePct":"0\.01"/.test(transcript.replaceAll('\\','')) && transcript.includes('change24hPct'),
+      zoned:/\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d/.test(transcript)});
     const events=tool?[
       {type:'message_start',message},
       {type:'content_block_start',index:0,content_block:{type:'tool_use',id:'toolu_quote',name:'market_overview',input:{}}},

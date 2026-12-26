@@ -52,6 +52,16 @@ def check(runtime,web=None):
         require((ROOT/'web'/path).read_bytes()==(web/path).read_bytes(),path+' 未同步')
     for path in ['style.css','fonts/Geist-Variable.woff2','fonts/GeistMono-Variable.woff2']:
         require((web/path).read_bytes()==(ROOT/'frontend'/('trading.css' if path=='style.css' else path)).read_bytes(),path+' 不一致')
+    tool_path='harness/trading/trading-tools.mjs'
+    tools=(runtime/tool_path).read_text()
+    roster=re.search(r'const allow=\[([^\]]+)\]',tools)
+    require(roster and sorted(re.findall(r"'(\w+)'",roster.group(1)))==methods['tools'],'会话工具白名单与入口不一致')
+    require(tools==(ROOT/'runtime/trading/trading-tools.mjs').read_text() and
+            all(marker in tools for marker in ['agent.ctx.tools.restrict({allow})','dayUTC','change24hPct','ratePct','openInterestUSD']),
+            '两端行情工具、继承策略或单位约定不一致')
+    broker=Path('node_modules')/identity/'dist/public-broker.mjs'
+    for tree in (ROOT,ROOT/'trading-runtime'):
+        require((tree/broker).read_bytes()==(runtime/'trading'/broker).read_bytes(),'公开行情 Broker 未同步')
     patch=(runtime/'harness/trading/trading.patch.yml').read_text()
     require(re.findall(r'^    - id: preset-(.+)$',patch,re.M)==methods['presets'],'预设不一致')
     require(re.findall(r'^          - id: tool-(.+)$',patch,re.M)==['ask-user','web','market'] and
