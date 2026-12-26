@@ -1,10 +1,14 @@
-# MoneyAgent 0.3.0
+# MoneyAgent 0.3.1
 
 ## 查询公开行情
 
 打开 Agent 后可问“BTC 一小时线最近的 RSI 是多少”或“比较币安现货与永续的 ETH 报价”。默认查 Hyperliquid 主市场永续。显式指定币安后支持 BTC、ETH、SOL、BNB、XRP、DOGE、ADA、AVAX、LINK、LTC 的 USDT 现货和标准 U 本位永续。现货用最新成交价，永续用标记价。盘口覆盖不够、尚未收盘、时间缺失、暂不支持或查询失败时应明确说明。无需提供交易所凭据。
 
 网页和客户端共用同一行情进程。公开行情不提供账户、下单、策略、提醒接口。不要用网页搜索数字填补查询失败，也不要用两个计价币的价差推断可执行收益。详见 [ADR 0014](../docs/decisions/0014-public-market.md)。
+
+行情时刻附带 Mac 本机时区偏移，资金费率按 UTC 日期分组。带 Pct 后缀的值已经是百分数，例如 -1.173 表示 -1.173%。币安批量概览最多四个请求同时在途，单个币种失败时会列出未取得的币种。结算周期核对结果保存一小时。
+
+交易会话从预设继承指定的七个工具。外链允许域名解析到代理的虚拟 IPv4 地址，直接输入 198.18.0.0/15 中的地址仍被拒绝。被拦截或提交默认浏览器失败时，聊天区会短暂显示原因。详见 [ADR 0015](../docs/decisions/0015-session-tools-and-links.md)。
 
 ## 在本机浏览器打开
 
@@ -21,7 +25,7 @@
 个人交易研究助手，基于 DeepSeek Harness。应用标识保持 `com.wenruiwei.tradingagent.deepseek`，测试版 `MoneyAgent Test` 沿用独立的 .test 标识。
 当前壳层固定浅色。新图标和名称通过打包配置、官方槽位和语言扩展实现。独立部署的 3080 网页未改动。内页浏览器标题和服务就绪检查仍用 DeepSeek Harness。
 
-从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.3.0_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。本轮只生成文件，安装需另行确认。不要同时启动两个版本，勿删除数据目录或钥匙串。
+从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.3.1_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。构建命令不会自动安装。不要同时启动两个版本，勿删除数据目录或钥匙串。
 
 品牌复核按顺序运行 `python3 -B scripts/check-brand.py`、`python3 -B scripts/test-brand.py --brand`、`python3 -B scripts/test-isolation.py` 和 `python3 -B scripts/test-upgrade.py`。须先构建独立 m1-test 包和合成助手。本轮使用 `DSH_UI_SEPARATE_TARGET=1` 和 `target/ui-review`。旧版 `--baseline` 只能在保留改名前的隔离测试包和相配的合成助手时运行，切勿替换为正式版。
 
