@@ -275,10 +275,11 @@ fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(
     let window=app.get_window("shell").ok_or("主窗口已关闭")?;
     let page=state.clone(); let navigation=state.clone();
     let (capture,external)=links::capture();
+    let opener=app.clone(); let navigated=app.clone();
     let builder=WebviewBuilder::new("agent",WebviewUrl::External(url.clone())).incognito(true)
         .initialization_script(&capture)
-        .on_new_window(|url,_|links::intercept(url))
-        .on_navigation(move|u|u.as_str()=="about:blank" || links::navigation(u,navigation.port.load(Ordering::SeqCst),&external))
+        .on_new_window(move|url,_|links::intercept(opener.clone(),"agent",url))
+        .on_navigation(move|u|u.as_str()=="about:blank" || links::navigation(&navigated,"agent",u,navigation.port.load(Ordering::SeqCst),&external))
         .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {finished(view.app_handle(),view.label(),payload.url(),&page);}});
     let (position,size)=trading::chat_bounds(&window)?;
     match window.add_child(builder,position,size){
@@ -287,13 +288,14 @@ fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(
             // 预先评审的备用窗口；仍与shell隔离，不授交易所能力。
             let page=state.clone();let navigation=state.clone();
             let (capture,external)=links::capture();
+            let opener=app.clone(); let navigated=app.clone();
             WebviewWindowBuilder::new(app,"harness-window",WebviewUrl::External(url)).title("MoneyAgent")
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
                 .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
                 .inner_size(1180.0,800.0).incognito(true)
                 .initialization_script(&capture)
-                .on_new_window(|url,_|links::intercept(url))
-                .on_navigation(move|u|links::navigation(u,navigation.port.load(Ordering::SeqCst),&external))
+                .on_new_window(move|url,_|links::intercept(opener.clone(),"harness-window",url))
+                .on_navigation(move|u|links::navigation(&navigated,"harness-window",u,navigation.port.load(Ordering::SeqCst),&external))
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {finished(view.app_handle(),view.label(),payload.url(),&page);}})
                 .build().map_err(|_|"备用Harness窗口创建失败")?;
             if let Some(shell)=app.get_webview("shell"){let _=shell.eval("window.agentStatus?.('separate')");} Ok(())

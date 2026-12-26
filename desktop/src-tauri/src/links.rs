@@ -1,6 +1,6 @@
 //! Handle target=_blank outside the agent. Never create a privileged WebView.
 use std::net::{IpAddr, ToSocketAddrs};
-use tauri::Url;
+use tauri::{AppHandle, Manager, Url};
 
 fn public(ip: IpAddr) -> bool {
     match ip {
@@ -48,9 +48,33 @@ fn allowed(url: &Url, resolve: impl FnOnce(&str, u16) -> Vec<IpAddr>) -> bool {
         return false;
     }
     let ips = resolve(host, url.port_or_known_default().unwrap());
-    !ips.is_empty() && ips.into_iter().all(public)
+    !ips.is_empty()
+        && ips.into_iter().all(|ip| {
+            public(ip) || matches!(ip,IpAddr::V4(v) if matches!(v.octets(), [198,18..=19,_,_]))
+        })
 }
-pub fn intercept(url: Url) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+fn notify(app: &AppHandle, label: &str, blocked: bool) {
+    if let Some(view) = app.get_webview(label) {
+        // No URL or platform error text crosses back into the agent page.
+        let notice = if blocked {
+            "链接地址未通过安全检查，已拒绝打开。"
+        } else {
+            "无法打开链接，请检查默认浏览器后重试。"
+        };
+        let _=view.eval(format!(r#"(()=>{{
+          const n=document.createElement('div');
+          n.setAttribute('role','status');
+          n.textContent='{notice}';
+          n.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#24272c;color:white;padding:10px 16px;border-radius:8px;z-index:2147483647;pointer-events:none';
+          document.body.append(n);setTimeout(()=>n.remove(),4000)
+        }})()"#));
+    }
+}
+pub fn intercept(
+    app: AppHandle,
+    label: &'static str,
+    url: Url,
+) -> tauri::webview::NewWindowResponse<tauri::Wry> {
     std::thread::spawn(move || {
         if !allowed(&url, |name, port| {
             (name, port)
@@ -58,23 +82,26 @@ pub fn intercept(url: Url) -> tauri::webview::NewWindowResponse<tauri::Wry> {
                 .map(|addrs| addrs.map(|a| a.ip()).collect())
                 .unwrap_or_default()
         }) {
+            notify(&app, label, true);
             return;
         }
         #[cfg(not(any(test, feature = "m1-test")))]
         if let Ok(value) = std::ffi::CString::new(url.as_str()) {
             extern "C" {
-                fn moneyagent_open(link: *const std::ffi::c_char, safari: bool) -> bool;
+                fn moneyagent_external(link: *const std::ffi::c_char) -> bool;
             }
-            unsafe {
-                moneyagent_open(value.as_ptr(), false);
+            if unsafe { moneyagent_external(value.as_ptr()) } {
+                return;
             }
         }
         #[cfg(feature = "m1-test")]
         if url.as_str() == "https://1.1.1.1/portal-link-test" {
             if let Some(launch) = crate::test_isolation::LAUNCH.get() {
                 let _ = std::fs::write(launch.data.join("runtime/public-link"), url.as_str());
+                return;
             }
         }
+        notify(&app, label, false);
     });
     tauri::webview::NewWindowResponse::Deny
 }
@@ -90,7 +117,7 @@ pub fn capture() -> (String, String) {
       if(window!==top)return;
       const handoff=(raw)=>{
         const url=new URL(raw,location.href);
-        if(!['http:','https:'].includes(url.protocol)||url.origin===location.origin)return false;
+        if(url.origin===location.origin && url.protocol===location.protocol)return false;
         location.assign('__PREFIX__'+new URLSearchParams({href:url.href}));
         return true;
       };
@@ -109,11 +136,13 @@ pub fn capture() -> (String, String) {
         .replace("__PREFIX__", &prefix);
     (js, prefix)
 }
-pub fn navigation(u: &Url, port: u16, prefix: &str) -> bool {
+pub fn navigation(app: &AppHandle, label: &'static str, u: &Url, port: u16, prefix: &str) -> bool {
     if u.as_str().starts_with(prefix) {
         if let Some((_, v)) = u.query_pairs().find(|(k, _)| k == "href") {
             if let Ok(destination) = Url::parse(&v) {
-                let _ = intercept(destination);
+                let _ = intercept(app.clone(), label, destination);
+            } else {
+                notify(app, label, true);
             }
         }
         return false;
@@ -123,6 +152,27 @@ pub fn navigation(u: &Url, port: u16, prefix: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn proxy_dns_only() {
+        let link = Url::parse("https://quotes.example/path").unwrap();
+        for address in ["198.18.0.0", "198.18.123.9", "198.19.255.255"] {
+            let ip: IpAddr = address.parse().unwrap();
+            assert!(allowed(&link, |_, _| vec![ip]));
+            let direct = Url::parse(&format!("http://{address}/")).unwrap();
+            assert!(!allowed(&direct, |_, _| panic!(
+                "literal IP must not resolve"
+            )));
+            assert!(!allowed(&link, |_, _| vec![
+                ip,
+                "127.0.0.1".parse().unwrap()
+            ]));
+        }
+        assert!(!allowed(
+            &Url::parse("http://[::ffff:198.18.0.1]/").unwrap(),
+            |_, _| vec![]
+        ));
+        assert!(!allowed(&link, |_, _| vec![]));
+    }
     #[test]
     fn external_destinations() {
         for bad in [

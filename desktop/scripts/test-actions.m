@@ -416,10 +416,17 @@ void portal_probe(void *s, const char *dir, const char *cmd) {
            completionHandler:^(id ok,NSError *err){if(!err && [ok boolValue])later(^{press(shell,@"\r",36,0);});}];
         return;
     }
-    if(!strcmp(cmd,"link")){
+    if([action isEqual:@"link-notice"]){
+        [chat evaluateJavaScript:@"(()=>{const s=[...document.querySelectorAll('[role=status]')].filter(v=>v.getClientRects().length).map(v=>v.textContent);return {blocked:s.includes('链接地址未通过安全检查，已拒绝打开。'),failed:s.includes('无法打开链接，请检查默认浏览器后重试。')}})()"
+             completionHandler:^(NSDictionary *flags,NSError *err){if(!err)saveResult(root,@"link-notice.json",flags);}];
+        return;
+    }
+    if([action isEqual:@"link"] || [action isEqual:@"link-denied"] || [action isEqual:@"link-failure"]){
         // 固定合成 URL，m1-test 的窗口回调只记目标，不启动系统浏览器。
         [shell makeKeyAndOrderFront:nil];
-        [chat evaluateJavaScript:@"(()=>{const a=document.createElement('a');a.id='m1-test-synthetic-anchor';a.href='https://1.1.1.1/portal-link-test';a.target='_blank';a.rel='noopener';a.style='position:fixed;inset:40%;display:block;z-index:2147483647';a.textContent='合成链接';a.onclick=()=>setTimeout(()=>a.remove(),100);document.body.appendChild(a)})()"
+        NSString *target=[action isEqual:@"link-denied"]?@"https://198.19.0.1/blocked":[action isEqual:@"link-failure"]?@"https://1.1.1.1/not-opened":@"https://1.1.1.1/portal-link-test";
+        NSString *script=@"(()=>{const a=document.createElement('a');a.id='m1-test-synthetic-anchor';a.href='https://1.1.1.1/portal-link-test';a.target='_blank';a.rel='noopener';a.style='position:fixed;inset:40%;display:block;z-index:2147483647';a.textContent='合成链接';a.onclick=()=>setTimeout(()=>a.remove(),100);document.body.appendChild(a)})()";
+        [chat evaluateJavaScript:[script stringByReplacingOccurrencesOfString:@"https://1.1.1.1/portal-link-test" withString:target]
               completionHandler:^(id value,NSError *err){
                  if(!err)later(^{clickInChat(shell,chat,.5,.5);});
               }];
