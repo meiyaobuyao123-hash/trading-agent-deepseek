@@ -385,7 +385,7 @@ void portal_probe(void *s, const char *dir, const char *cmd) {
         [shell setContentSize:NSMakeSize(960,640)];
         shell.level=NSFloatingWindowLevel;
         NSRect screen=(shell.screen?:NSScreen.mainScreen).visibleFrame;
-        [shell setFrameOrigin:NSMakePoint(NSMaxX(screen)-72,NSMinY(screen)+24-shell.frame.size.height)];
+        [shell setFrameOrigin:NSMakePoint(NSMaxX(screen)-120,NSMinY(screen)+96-shell.frame.size.height)];
         [shell orderFrontRegardless];
         return;
     }

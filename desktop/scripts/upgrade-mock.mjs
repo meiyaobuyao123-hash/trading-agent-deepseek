@@ -13,10 +13,11 @@ import tls from 'node:tls';
 const [entry, phase]=process.argv.slice(1);
 const root=dirname(process.cwd());
 const state=join(root,'state');
-if (!/\.deepseek\.test\/run-[a-f0-9]{32}\/network-boundary\/packaged\/tmp\/(fresh|roundtrip|roundtrip22)$/.test(root)
+if (!/\.deepseek\.test\/run-[a-f0-9]{32}\/network-boundary\/packaged\/tmp\/(fresh|roundtrip|roundtrip22|prior)$/.test(root)
   || realpathSync(root)!==root || process.env.DSH_HOME!==join(root,'harness')
   || !['fresh','seed','upgrade','rollback'].includes(phase)) process.exit(64);
-const product=['upgrade','fresh'].includes(phase)||root.endsWith('/roundtrip22');
+const prior=root.endsWith('/prior');
+const product=prior||['upgrade','fresh'].includes(phase)||root.endsWith('/roundtrip22');
 const result = {stage:'start',fail:[],tools:[],egress:[],uploads:0,active:[],reply:false};
 const save=()=>writeFileSync(join(state,phase+'.json'),JSON.stringify(result),{mode:0o600});
 const verify=(ok,name)=>{if(!ok)result.fail.push(name);save()};
@@ -37,16 +38,24 @@ const model='deepseek-v4-pro';
 const answer='OFFLINE-REPLY-'+phase;
 const prompt='ISOLATED-ROUNDTRIP-'+phase;
 const fixtureKey='offline-only-15-no-value';
-function stream(){
-  const message={id:'msg_test',type:'message',role:'assistant',content:[],model,
+const negative=[['read',{}],['present',{}],['market_candles',{interval:'2h',coin:'ETH'}],['cn_limit_up',{pool:'zt'}]];
+let sent=0;
+function stream(bad,text=answer){
+  const message={id:'msg_test_'+randomUUID(),type:'message',role:'assistant',content:[],model,
     stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0}};
   const events=[
     {type:'message_start',message},
     {type:'content_block_start',index:0,content_block:{type:'text',text:''}},
-    {type:'content_block_delta',index:0,delta:{type:'text_delta',text:answer}},
+    {type:'content_block_delta',index:0,delta:{type:'text_delta',text}},
     {type:'content_block_stop',index:0},
     {type:'message_delta',delta:{stop_reason:'end_turn',stop_sequence:null},usage:{output_tokens:5}},
     {type:'message_stop'}];
+  if(bad){
+    const [name,args]=bad;
+    events[1].content_block={type:'tool_use',id:'toolu_negative_'+sent,name,input:{}};
+    events[2].delta={type:'input_json_delta',partial_json:JSON.stringify(args)};
+    events[4].delta.stop_reason='tool_use';
+  }
   return new Response(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''),
       {status:200,headers:{'content-type':'text/event-stream'}});
 }
@@ -54,12 +63,30 @@ globalThis.fetch=async (input,init={})=>{
   const u=new URL(input.url??input);
   if (u.pathname.endsWith('/messages')) {
     const body=JSON.parse(init.body);
+    if(phase==='fresh'){
+      if(!body.tools?.length)return stream(null,'synthetic title');
+      result.turns=(result.turns??0)+1;
+      if(sent>0)result.observed=body.messages.at(-1)?.content?.[0]?.type??'other';
+      save();
+    }
     if (Object.keys(body).some(k=>/session[_-]?log|telemetry|otel|traces/i.test(k))) result.uploads++;
     if (JSON.stringify(body.messages).includes(prompt) && (body.tools?.length || !result.tools.length)) {
       const headers=new Headers(init.headers);
       result.auth=headers.get('x-api-key')===fixtureKey || headers.get('authorization')==='Bearer '+fixtureKey;
       result.tools=(body.tools??[]).map(tool=>tool.name).sort();
       result.received=true;
+      if(phase==='fresh'&&body.tools?.length){
+        if(sent>0){
+          const reply=body.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).find(b=>b.type==='tool_result'&&b.tool_use_id==='toolu_negative_'+sent);
+          const rejected=reply&&Boolean(reply.is_error||/invalid|unknown|not found|unavailable|not available|not exist|unsupported|参数|不存在|找不到/i.test(JSON.stringify(reply.content)));
+          verify(rejected,'invalid-'+sent);
+          result.rejections=(result.rejections??0)+Number(!!rejected);
+        }
+        if(sent<negative.length){
+          result.invoked=negative[sent][0];save();
+          return stream(negative[sent++]);
+        }
+      }
     }
     save();
     return stream();
@@ -76,7 +103,7 @@ const {loadLayeredEnv}=await pkg('dsh-app-boot');
 let app;
 try{
   stage('boot');
-  const market=['fresh','upgrade'].includes(phase);
+  const market=prior||['fresh','upgrade'].includes(phase);
   let template=join(dirname(entry),'trading/trading.patch.yml');
   if(market){
     const root=dirname(template);
@@ -128,7 +155,7 @@ try{
     if (phase==='seed'||phase==='fresh')await credentials.set('DEEPSEEK_API_KEY',fixtureKey);
     verify((await credentials.describe('DEEPSEEK_API_KEY')).configured,'auth-present');
     stage('create');
-    const {sessionId}=await ctl.create({workspaceId:workspace.id,sessionId:randomUUID()});
+    const {sessionId}=prior&&phase==='upgrade'?{sessionId:readFileSync(join(state,'seed.id'),'utf8')}:await ctl.create({workspaceId:workspace.id,sessionId:randomUUID()});
     writeFileSync(join(state,phase+'.id'),sessionId,{flag:'wx',mode:0o600});
     stage('select-model');
     await ctl.selectModel({sessionId,provider:'deepseek-official',model});
@@ -138,11 +165,12 @@ try{
     for(let i=0;i<80;i++){
       await sleep(200);
       const text=await page(sessionId);
-      if(text.includes(answer)&&text.includes(prompt)){result.reply=true;break}
+      if(text.includes(answer)&&text.includes(prompt)&&(phase!=='fresh'||result.rejections===negative.length)){result.reply=true;break}
     }
     verify(result.received&&result.auth,'synthetic-auth');
     verify(result.reply,'reply');
-    if(product)verify(result.tools.join(',')===(market?'ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,market_candles,market_funding_history,market_orderbook,market_overview,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
+    if(phase==='fresh')verify(result.rejections===negative.length,'negative-count');
+    if(product)verify(result.tools.join(',')===(prior&&phase==='seed'?process.env.TEST_PRIOR_TOOLS:market?'ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,market_candles,market_funding_history,market_orderbook,market_overview,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
   }
   await sleep(1300);
   if (phase==='upgrade')verify(!existsSync(join(state,'mcp-started')),'mcp-block');

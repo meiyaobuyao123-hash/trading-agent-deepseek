@@ -57,7 +57,7 @@ def check(runtime,web=None):
     roster=re.search(r'const allow=\[([^\]]+)\]',tools)
     require(roster and sorted(re.findall(r"'(\w+)'",roster.group(1)))==methods['tools'],'会话工具白名单与入口不一致')
     require(tools==(ROOT/'runtime/trading/trading-tools.mjs').read_text() and
-            all(marker in tools for marker in ['agent.ctx.tools.restrict({allow})','dayUTC','change24hPct','ratePct','openInterestUSD']),
+            all(marker in tools for marker in ['agent.ctx.tools.restrict({allow})','dayUTC','asOfAgeMinutes','ratePct','名称带 Pct','cnTail','cryptoTail','openInterestUSD']),
             '两端行情工具、继承策略或单位约定不一致')
     broker=Path('node_modules')/identity/'dist/public-broker.mjs'
     for tree in (ROOT,ROOT/'trading-runtime'):

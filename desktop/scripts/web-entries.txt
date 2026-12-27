@@ -201,7 +201,6 @@ preset-trading
 preset-trading/compaction
 preset-trading/compaction/command-compact
 preset-trading/compaction/compaction-basic
-preset-trading/persona
 preset-trading/time-context
 preset-trading/tool-ask-user
 preset-trading/tool-market

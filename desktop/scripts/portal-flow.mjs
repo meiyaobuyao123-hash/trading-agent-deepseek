@@ -356,6 +356,10 @@ async function exercise(frame){
   await security(frame);
   await chat(frame);
   await snapshot('agent','Agent');
+  const [macAudit,webAudit]=['mac','web'].map(end=>JSON.parse(readFileSync(file('audit-'+end+'.json'))));
+  for(const audit of [macAudit,webAudit])assert.ok(audit.declared&&audit.clean&&audit.framework);
+  assert.equal(macAudit.tools,webAudit.tools);
+  console.log('contract match',macAudit.chars,'chars; same framework system',macAudit.system===webAudit.system);
   for(const end of ['mac','web'])assert.deepEqual(JSON.parse(readFileSync(file('ths-'+end+'.json'))),{source:true,price:true,pct:true});
   await save();await snapshot('exchanges','交易所');await snapshot('assets','资产');await snapshot('settings','设置');
   stage('replace');

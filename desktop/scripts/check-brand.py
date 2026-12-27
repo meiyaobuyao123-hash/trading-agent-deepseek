@@ -50,8 +50,10 @@ def market_inventory(path):
     old31=inventory(DESKTOP/'dist/0.3.1/MoneyAgent.app/Contents/Resources/runtime/harness')
     assert set(new)==set(old31)
     assert {k for k in old31 if old31[k]!=new[k]}=={patch,'trading/trading-tools.mjs'}
-    addition="                A 股、国内指数和 ETF 只用 cn_ 开头的工具，数据来自同花顺。\n                - 用户只说名字或 6 位数字时，先用 cn_search 查准代码。有多个结果就问用户。\n                - 说价格时写明是哪个交易日的数据。休市时说明这是上一个交易日的收盘价。\n                - 没有分钟线、买卖盘口和主力资金流。用户问到时直接说没有，不要用日线推测。\n                - 港股和美股行情还没接入。不要用网页上的价格代替。\n                - 涨停原因和异动原因是同花顺给的说法，不等于已证实的原因。你自己的推测要单独写明。\n                - 不能在 A 股下单。\n"
-    assert (path/patch).read_text().replace(addition,'',1)==(DESKTOP/'dist/0.3.1/MoneyAgent.app/Contents/Resources/runtime/harness'/patch).read_text()
+    old_patch=(DESKTOP/'dist/0.3.1/MoneyAgent.app/Contents/Resources/runtime/harness'/patch).read_text()
+    import re
+    assert old_patch.count('          - id: persona\n')==1
+    assert (path/patch).read_text()==re.sub(r"          - id: persona\n.*?(?=          - id: time-context)", "",old_patch,flags=re.S)
     assert len(previous)==43469
     assert set(new)==set(previous)|{'trading/trading-tools.mjs'}
     assert {k for k in previous if previous[k]!=new[k]}=={patch,'desktop-entry.mjs'}
@@ -92,7 +94,7 @@ def verify():
     assert 'scripts' not in json.loads((bundle/'trading/brand/package.json').read_bytes())
     info=plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
     assert info['CFBundleIdentifier']+'.test'==TEST_ID
-    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.4.0'
+    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.4.1'
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
     assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'

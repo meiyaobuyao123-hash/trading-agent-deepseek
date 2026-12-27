@@ -83,20 +83,23 @@ def model(runs, issues):
               '--', '--ignored', '--test-threads=1'], DSH_TEST_UPGRADE='1')
     boundary = checked_run(runs.data)/'network-boundary'
     base.run([NODE,DESKTOP/'scripts/brand-storage.mjs'],cwd=runs.data)
-    for migration in ('roundtrip','roundtrip22'):
+    for migration in ('roundtrip','roundtrip22','prior'):
         check_model(boundary,migration,issues)
 
 
 def check_model(boundary,migration,issues):
     reference=migration=='roundtrip22'
     old=DESKTOP/'dist/0.2.2-task15/DeepSeek Trading Agent.app' if reference else previous
-    for phase in (('seed','upgrade') if reference else ('fresh','seed','upgrade','rollback')):
+    prior=migration=='prior'
+    baseline=json.loads((DESKTOP/'scripts/previous-release.json').read_bytes())
+    if prior:old=DESKTOP/'dist'/baseline['version']/'MoneyAgent.app'
+    for phase in (('fresh',) if migration=='probe' else ('seed','upgrade') if prior else ('seed','upgrade') if reference else ('fresh','seed','upgrade','rollback')):
         new = phase in ('fresh','upgrade')
         app = RELEASE if new else old
         runtime = app/'Contents/Resources/runtime'
         node = runtime/'node/bin/node'
         entry = runtime/'harness/desktop-entry.mjs'
-        spec = 'packaged.sb' if new else ('reference.sb' if reference else 'previous.sb')
+        spec = 'packaged.sb' if new else 'prior.sb' if prior else ('reference.sb' if reference else 'previous.sb')
         sample = boundary/'packaged/tmp'/('fresh' if phase=='fresh' else migration)
         if phase in ('seed','fresh'):
             sample.mkdir(mode=0o700)
@@ -113,6 +116,7 @@ def check_model(boundary,migration,issues):
                        TMPDIR='tmp',COREPACK_HOME='cache/corepack',npm_config_cache='cache/npm').items():
             (sample/path).mkdir(mode=0o700,parents=True,exist_ok=True)
             e[key] = str(sample/path)
+        if prior:e['TEST_PRIOR_TOOLS']=','.join(baseline['tools'])
         patch = sample/'harness/cordis.patch.yml'
         if phase=='upgrade':
             # Official user layer, before the product overlay. Never grant an MCP capability.
@@ -141,7 +145,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
             print(phase,'probe error',rc,flush=True)
             continue
         info=json.loads(summary.read_bytes())
-        if not new and not reference:info.pop('tools',None)
+        if prior and not new:assert sorted(info['tools'])==baseline['tools'] and not info['uploads']
+        if not new and not reference and not prior:info.pop('tools',None)
         print(phase,rc,json.dumps(info,ensure_ascii=False)[:600],flush=True)
         if info['egress'] or info['active'] or ((new or reference) and info['uploads']) or (sample/'state/mcp-started').exists():
             raise RuntimeError('安全检查失败 '+phase)

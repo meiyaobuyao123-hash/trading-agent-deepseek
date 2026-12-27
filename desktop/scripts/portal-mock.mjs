@@ -1,4 +1,5 @@
 // Isolated dual-client runs only. No live provider traffic, even on fallback.
+import {createHash} from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
 import dgram from 'node:dgram';
@@ -49,6 +50,18 @@ globalThis.fetch=async(input,init={})=>{
     const transcript=JSON.stringify(turns.slice(Math.max(0,prompt)));
     const desktop=transcript.includes('客户端行情验收');
     const requested=desktop||transcript.includes('双端同步验收');
+    if(requested&&body.tools?.length){
+      // Compare the whole model-facing contract. Retain only hashes and checks.
+      const digest=data=>createHash('sha256').update(data).digest('hex');
+      const tools=JSON.stringify(body.tools);
+      const system=JSON.stringify(body.system??[]);
+      const described=s=>Object.values(s?.properties??{}).every(p=>p.description?.trim()&&described(p)&&described(p.items));
+      const custom=body.tools.filter(t=>!['web_fetch','web_search','ask_user_question'].includes(t.name));
+      const clean=!/(?:[?&](?:token|auth|access_token)=|authorization:\s*bearer|cookie:|0x[a-f\d]{40}\b|sk-[a-z0-9_-]{16,}|offline-only-portal-no-value)/i.test(JSON.stringify(body));
+      const framework=!/你叫 MoneyAgent|先用行情工具。工具失败|个人交易研究助手|用户要求方向性判断时/.test(system);
+      signal(desktop?'audit-mac.json':'audit-web.json',{tools:digest(tools),system:digest(system),chars:Array.from(tools).length,
+        declared:custom.every(t=>described(t.input_schema)&&t.description?.trim()),clean,framework});
+    }
     const hasPublic=transcript.includes('tool_result')&&transcript.includes('hyperliquid')&&transcript.includes('change24hPct');
     const completed=transcript.includes('1234.56')&&transcript.includes('同花顺')&&transcript.lastIndexOf('tool_result')>transcript.lastIndexOf(desktop?'客户端行情验收':'双端同步验收');
     const message={id:'msg_test',type:'message',role:'assistant',content:[],model,

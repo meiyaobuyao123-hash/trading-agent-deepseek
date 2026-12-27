@@ -155,7 +155,8 @@ def main():
         for item in ['desktop-entry.mjs','trading/trading.patch.yml','trading/trading-tools.mjs']:
             shutil.copy2(ROOT/'runtime'/item,resources/'harness'/item)
         run([node,ROOT/'scripts/frontend.mjs'],env)
-        build_exchange_helper(env,resources/'trading')
+        # Cached resources already contain the approved helper. Do not rewrite the dependency tree.
+        importlib.import_module('check-brand').verify_exchange_helper(resources)
     else:
         node = prepare(env)
     parity(resources)

@@ -422,6 +422,12 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
             let reference = desktop.join("dist/0.2.2-task15/DeepSeek Trading Agent.app/Contents/Resources/runtime").canonicalize().unwrap();
             let before = profile(&isolated, &home, &reference.join("node/bin/node"), &reference.join("harness"));
             fs::write(root.join("reference.sb"), before).unwrap();
+            let prior: Value = serde_json::from_str(include_str!("../../scripts/previous-release.json")).unwrap();
+            let version = prior["version"].as_str().unwrap();
+            assert!(version.split('.').count()==3 && version.split('.').all(|n|n.parse::<u16>().is_ok()));
+            let app=desktop.join("dist").join(version).join("MoneyAgent.app/Contents/Resources/runtime").canonicalize().unwrap();
+            let prior_policy=profile(&isolated, &home, &app.join("node/bin/node"), &app.join("harness"));
+            fs::write(root.join("prior.sb"), prior_policy).unwrap();
         }
         fs::write(root.join("fixture.json"), serde_json::to_vec_pretty(&serde_json::json!({"data":data,"node":node,"resources":resources})).unwrap()).unwrap();
     }
