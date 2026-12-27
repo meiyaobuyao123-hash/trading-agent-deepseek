@@ -92,7 +92,7 @@ test('片段登录、前后台事件、交接和回退恢复',async()=>{
 const addr='127.0.0.1:3190';
 let handle;
 const stdin=new EventEmitter();
-const contract=readFileSync('node_modules/@trading-agent/trading-core/packages/core/src/entrances.json');
+const contract=readFileSync('.build/resources/trading/pinned/entrances.json');
 runInNewContext(server,{Buffer,URL,setTimeout,clearTimeout,setInterval:()=>({unref(){}}),
  process:{argv:['node','server','3190','55555'],stdin,stdout:{write:line=>{
    const {id}=JSON.parse(line);stdin.emit('line',JSON.stringify({status:200,id,body:{}}));

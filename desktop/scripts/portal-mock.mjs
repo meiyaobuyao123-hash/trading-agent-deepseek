@@ -63,7 +63,8 @@ globalThis.fetch=async(input,init={})=>{
         declared:custom.every(t=>described(t.input_schema)&&t.description?.trim()),clean,framework});
     }
     const hasPublic=transcript.includes('tool_result')&&transcript.includes('hyperliquid')&&transcript.includes('change24hPct');
-    const completed=transcript.includes('1234.56')&&transcript.includes('同花顺')&&transcript.lastIndexOf('tool_result')>transcript.lastIndexOf(desktop?'客户端行情验收':'双端同步验收');
+    const hasCn=transcript.includes('1234.56')&&transcript.includes('同花顺')&&transcript.lastIndexOf('tool_result')>transcript.lastIndexOf(desktop?'客户端行情验收':'双端同步验收');
+    const completed=hasCn&&transcript.includes('draftId')&&transcript.includes('待确认');
     const message={id:'msg_test',type:'message',role:'assistant',content:[],model,
       stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0}};
     const tool=requested&&!completed;
@@ -73,8 +74,8 @@ globalThis.fetch=async(input,init={})=>{
       zoned:/\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d/.test(transcript)});
     const events=tool?[
       {type:'message_start',message},
-      {type:'content_block_start',index:0,content_block:{type:'tool_use',id:hasPublic?'toolu_cn':'toolu_quote',name:hasPublic?'cn_quote':'market_overview',input:{}}},
-      {type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify(hasPublic?{codes:['600519.SH']}:{coins:[desktop?'ETH':'BTC']})}},
+      {type:'content_block_start',index:0,content_block:{type:'tool_use',id:hasCn?'toolu_alert':hasPublic?'toolu_cn':'toolu_quote',name:hasCn?'draft_alert':hasPublic?'cn_quote':'market_overview',input:{}}},
+      {type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify(hasCn?{symbol:desktop?'ETH':'BTC',metric:'price',compare:'above',value:desktop?4000:60000}:hasPublic?{codes:['600519.SH']}:{coins:[desktop?'ETH':'BTC']})}},
       {type:'content_block_stop',index:0},
       {type:'message_delta',delta:{stop_reason:'tool_use',stop_sequence:null},usage:{output_tokens:9}},
       {type:'message_stop'}]:[{type:'message_start',message},

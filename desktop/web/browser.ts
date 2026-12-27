@@ -69,6 +69,7 @@ async function boot(){
   unmount=mount(req=>rpc('trading',req),{
     status:async()=>'ready',
     open:async()=>{await rpc('action',{name:'openBrowser'})},
+    strategy:input=>rpc('action',{name:'strategy',input}),
     ths:name=>rpc('action',{name}),
     handoff:async entry=>{await rpc('action',{name:entry.replace?'replace':'connect',entry})}
   },{agentPane:frame,openAgentSettings:navigateAgent,openGuide:url=>window.open(url,'_blank','noopener,noreferrer')});

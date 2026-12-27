@@ -208,6 +208,9 @@ async function security(frame){
   stage('security');
   const auth={Authorization:'Bearer '+token};
   const data={method:'view',args:[]};
+  await reject('strategy-no-login',401,'/api/action',{name:'strategy',input:{op:'list'}});
+  await reject('strategy-privilege',403,'/api/action',{name:'strategy',input:{op:'start'}},auth);
+  await reject('strategy-frame',403,'/api/action',{name:'strategy',input:{op:'list'}},{...auth,Origin:agent});
   await reject('replay',401,'/api/login',{code:issued[0]});
   await reject('forged',401,'/api/login',{code:'0'.repeat(64)});
   await reject('host',403,'/api/bootstrap',null,{...auth,Host:'invalid.example:3190'});
@@ -355,12 +358,16 @@ async function exercise(frame){
   const time=Date.now();
   await security(frame);
   await chat(frame);
+  await until(async()=>await page.locator('.ma-switch button').count()===2&&(await native('inspect')).shell[2].includes('待确认'),15000);
   await snapshot('agent','Agent');
   const [macAudit,webAudit]=['mac','web'].map(end=>JSON.parse(readFileSync(file('audit-'+end+'.json'))));
   for(const audit of [macAudit,webAudit])assert.ok(audit.declared&&audit.clean&&audit.framework);
   assert.equal(macAudit.tools,webAudit.tools);
   console.log('contract match',macAudit.chars,'chars; same framework system',macAudit.system===webAudit.system);
   for(const end of ['mac','web'])assert.deepEqual(JSON.parse(readFileSync(file('ths-'+end+'.json'))),{source:true,price:true,pct:true});
+  await page.locator('.ma-cards .tc-primary').click();
+  await until(async()=>await page.locator('.ma-cards').innerText().then(t=>t.includes('已确认'))&&(await native('inspect')).shell[2].includes('已确认'),15000);
+  console.log('two synthetic drafts, browser confirmation, native sync passed');
   await save();await snapshot('exchanges','交易所');await snapshot('assets','资产');await snapshot('settings','设置');
   stage('replace');
   await page.locator('.tc-rail [aria-label="交易所"]').click();

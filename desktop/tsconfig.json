@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "module": "ESNext",
+    "target": "ES2023",
+    "lib": [
+      "ES2023",
+      "DOM"
+    ],
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "paths": {
+      "@trading-agent/trading-core/ui": [
+        "./.build/types/packages/ui/src/index.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "frontend/*.ts",
+    "web/browser.ts"
+  ]
+}

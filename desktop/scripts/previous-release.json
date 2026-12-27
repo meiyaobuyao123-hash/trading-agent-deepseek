@@ -1,7 +1,15 @@
 {
-  "version": "0.3.1",
+  "version": "0.4.1",
   "tools": [
     "ask_user_question",
+    "cn_candles",
+    "cn_dragon_tiger",
+    "cn_fundamentals",
+    "cn_limit_up",
+    "cn_news",
+    "cn_quote",
+    "cn_screen",
+    "cn_search",
     "market_candles",
     "market_funding_history",
     "market_orderbook",

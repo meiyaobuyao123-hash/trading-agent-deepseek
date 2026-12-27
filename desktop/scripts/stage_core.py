@@ -1,0 +1,39 @@
+"""Stage the pinned source for offline builds without editing any installed package."""
+import json
+import hashlib
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+def stage(root,env,node,cached):
+    trading=root/'.build/resources/trading'
+    out=trading/'pinned'
+    out.mkdir(exist_ok=True)
+    target=json.loads((root/'package.json').read_bytes())['dependencies']['@trading-agent/trading-core'].split('#')[-1]
+    if not re.fullmatch('[a-f0-9]{40}',target):
+        raise ValueError('缺少共享层完整提交')
+    if cached:
+        repo=root.parents[1]/'trading-core'
+        def git(*args):
+            return subprocess.check_output(['git','-C',str(repo),*args],env=env)
+        if git('rev-parse','HEAD').decode().strip()!=target or git('status','--porcelain','--','integrations','scripts/build.mjs','native','packages','tsconfig.build.json','tsconfig.json','package.json'):
+            raise ValueError('共享层提交或构建源码不匹配')
+        subprocess.run([node,repo/'scripts/build.mjs'],cwd=repo,env=env,check=True)
+    else:
+        repo=root/'trading-runtime/node_modules/@trading-agent/trading-core'
+    shutil.copy2(root/'trading-runtime/package.json',trading/'package.json')
+    for file in ['public-broker.mjs','ui.js','style.css']:
+        shutil.copy2(repo/'dist'/file,out/file)
+    shutil.copy2(repo/'packages/core/src/entrances.json',out/'entrances.json')
+    (out/'revision').write_text(target)
+    cache=root/'.build/pins'/target
+    cache.mkdir(parents=True,exist_ok=True)
+    for file in out.iterdir():
+        if not file.is_file() or file.is_symlink():raise ValueError('缓存中有异常文件')
+        expected=cache/file.name
+        if expected.exists() and expected.read_bytes()!=file.read_bytes():
+            raise ValueError('同一提交的构建产物发生变化 '+file.name)
+        if not expected.exists():shutil.copy2(file,expected)
+    shutil.copytree(repo/'dist/types',root/'.build/types',dirs_exist_ok=True)
+    subprocess.run([node,root/'scripts/frontend.mjs'],cwd=root,env=env,check=True)

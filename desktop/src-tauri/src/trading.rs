@@ -96,6 +96,10 @@ pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
     local(&webview)?;let app=webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move||{
         if let Some(action)=request.get("portal").and_then(Value::as_str){
+            if action=="strategy"{
+                if !request.as_object().is_some_and(|args|args.len()==2){return Err("策略参数非法".into())}
+                return crate::portal::strategy_action(&app,&request["input"])
+            }
             if action.starts_with("ths"){
                 if !request.as_object().is_some_and(|args|args.len()==1){return Err("同花顺操作不接受参数".into())}
                 return crate::portal::data_action(&app,action)

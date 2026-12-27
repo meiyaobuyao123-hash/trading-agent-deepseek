@@ -15,7 +15,7 @@ pub fn contract() -> &'static Value {
     static LIST: OnceLock<Value> = OnceLock::new();
     LIST.get_or_init(|| {
         serde_json::from_str(include_str!(
-            "../../node_modules/@trading-agent/trading-core/packages/core/src/entrances.json"
+            "../../.build/resources/trading/pinned/entrances.json"
         ))
         .expect("invalid entrances")
     })
@@ -290,6 +290,10 @@ impl Portal {
                         };
                         shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:connect',{{detail:{entry}}}))")).map(|_|Value::Null).map_err(|_|"无法打开客户端".to_owned())
                     }
+                    Some("strategy")=>{
+                        if !data.as_object().is_some_and(|args| args.len()==2)||!valid_decision(&data["input"]) {return denied;}
+                        strategy_action(app,&data["input"])
+                    },
                     Some(a @ ("thsStatus" | "thsPrompt" | "thsCheck" | "thsRemove")) => {
                         if !data.as_object().is_some_and(|args| args.len() == 1) {return denied;}
                         data_action(app,a)
@@ -307,6 +311,29 @@ impl Portal {
                 Err(e) => json!({"error":e}),
             },
         )
+    }
+}
+pub fn valid_decision(input:&Value)->bool{
+    let Some(obj)=input.as_object() else{return false};
+    match input["op"].as_str(){
+        Some("list")=>obj.len()==1,
+        Some("reprice"|"switch"|"discard"|"confirm")=>obj.len()==3&&
+            input["id"].as_str().is_some_and(|id|id.len()==36&&id.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-'))&&
+            input["rev"].as_u64().is_some_and(|rev|rev>0),
+        _=>false
+    }
+}
+pub fn strategy_action(app:&AppHandle,input:&Value)->Result<Value,String>{
+    if !valid_decision(input){return Err("无效操作".into())}
+    let state=app.state::<Arc<DesktopState>>();
+    let (seq,rx)=state.public_market.lock().unwrap().as_mut().ok_or("策略服务启动中")?.decision(input)?;
+    match rx.recv_timeout(std::time::Duration::from_secs(12)){
+        Ok(v) if v.get("result").is_some()=>Ok(v["result"].clone()),
+        Ok(v)=>Err(v["error"].as_str().unwrap_or("策略服务无响应").to_string()),
+        Err(_)=>{
+            if let Some(m)=state.public_market.lock().unwrap().as_ref(){m.forget(seq)}
+            Err("请核对策略状态，勿重复确认".into())
+        }
     }
 }
 pub fn data_action(app:&AppHandle,action:&str)->Result<Value,String>{

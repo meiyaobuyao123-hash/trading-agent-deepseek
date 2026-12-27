@@ -76,7 +76,6 @@ def prepare(env):
         if directory.name == 'runtime':
             arguments += ['--omit=dev']
         run([node, npm, *arguments, '--no-audit', '--no-fund'], env, directory)
-    run([node, ROOT / 'scripts/frontend.mjs'], env)
     run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'icon', ROOT / 'assets/icon.svg', '--output', BUILD / 'icons'], env)
     resources = BUILD / 'resources'
     harness = resources / 'harness'
@@ -154,11 +153,11 @@ def main():
         if node.read_bytes()!=(resources/'node/bin/node').read_bytes():raise SystemExit('Node 不一致')
         for item in ['desktop-entry.mjs','trading/trading.patch.yml','trading/trading-tools.mjs']:
             shutil.copy2(ROOT/'runtime'/item,resources/'harness'/item)
-        run([node,ROOT/'scripts/frontend.mjs'],env)
         # Cached resources already contain the approved helper. Do not rewrite the dependency tree.
         importlib.import_module('check-brand').verify_exchange_helper(resources)
     else:
         node = prepare(env)
+    importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached)
     parity(resources)
     if arguments.prepare_only:
         return

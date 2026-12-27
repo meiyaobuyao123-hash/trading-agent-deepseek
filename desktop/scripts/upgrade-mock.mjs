@@ -38,7 +38,7 @@ const model='deepseek-v4-pro';
 const answer='OFFLINE-REPLY-'+phase;
 const prompt='ISOLATED-ROUNDTRIP-'+phase;
 const fixtureKey='offline-only-15-no-value';
-const negative=[['read',{}],['present',{}],['market_candles',{interval:'2h',coin:'ETH'}],['cn_limit_up',{pool:'zt'}]];
+const negative=[['read',{}],['present',{}],['market_candles',{interval:'2h',coin:'ETH'}],['cn_limit_up',{pool:'zt'}],['draft_grid',{symbol:'BTC',spacing:'x'}]];
 let sent=0;
 function stream(bad,text=answer){
   const message={id:'msg_test_'+randomUUID(),type:'message',role:'assistant',content:[],model,
@@ -170,7 +170,7 @@ try{
     verify(result.received&&result.auth,'synthetic-auth');
     verify(result.reply,'reply');
     if(phase==='fresh')verify(result.rejections===negative.length,'negative-count');
-    if(product)verify(result.tools.join(',')===(prior&&phase==='seed'?process.env.TEST_PRIOR_TOOLS:market?'ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,market_candles,market_funding_history,market_orderbook,market_overview,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
+    if(product)verify(result.tools.join(',')===(prior&&phase==='seed'?process.env.TEST_PRIOR_TOOLS:market?'ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,draft_alert,draft_dca,draft_discard,draft_grid,draft_order,draft_recurring,draft_rule,draft_update,market_candles,market_funding_history,market_orderbook,market_overview,strategy_change,strategy_pause,strategy_status,strategy_stop,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
   }
   await sleep(1300);
   if (phase==='upgrade')verify(!existsSync(join(state,'mcp-started')),'mcp-block');

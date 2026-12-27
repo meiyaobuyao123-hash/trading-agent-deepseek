@@ -14,10 +14,8 @@ def extract(text,start,end):
 
 def check(runtime,web=None):
     web=web or runtime/'web'
-    relative='node_modules/@trading-agent/trading-core/packages/core/src/entrances.json'
-    methods=json.loads((ROOT/relative).read_bytes())
-    for directory in (runtime/'trading',ROOT/'trading-runtime'):
-        require(methods==json.loads((directory/relative).read_bytes()),'宿主依赖不一致')
+    pin=runtime/'trading/pinned'
+    methods=json.loads((pin/'entrances.json').read_bytes())
     require(methods==json.loads((web/'entrances.json').read_bytes()),'网页入口清单与宿主不一致')
     identity='@trading-agent/trading-core'
     for tree in (ROOT,ROOT/'trading-runtime'):
@@ -27,15 +25,18 @@ def check(runtime,web=None):
             locked['packages']['node_modules/'+identity]['resolved'].endswith('#'+pinned),'共享层必须锁定完整提交')
         if tree==ROOT: target=pinned
         require(pinned==target,'两处锁定版本不一致')
+    require((pin/'revision').read_text()==target,'打包的共享层版本不符')
+    for file in ['entrances.json','ui.js','style.css','public-broker.mjs','revision']:
+        require((ROOT/'.build/pins'/target/file).read_bytes()==(pin/file).read_bytes(),'打包资源与锁定提交不一致 '+file)
     require((ROOT/'trading-runtime/package.json').read_bytes()==(runtime/'trading/package.json').read_bytes(),'运行资源清单未同步')
     desktop=(ROOT/'frontend/app.js').read_text()
     browser=(web/'browser.js').read_text()
-    for start,end in [('function Shell(','function mountTradingShell('),('function mount(call,','var navigateAgent =')]:
+    for start,end in [('var names = {','var EXP_LIMIT = '),('function Shell(','function mountTradingShell('),('function mount(call,','var navigateAgent =')]:
         left,right=extract(desktop,start,end),extract(browser,start,end)
         require(left==right,'两端组件或适配器不同')
         print(start.split('(')[0],hashlib.sha256(left.encode()).hexdigest())
     for name,text in [('mac',desktop),('web',browser)]:
-        raw=extract(text,'var entrances_default = {','};\nvar names =')
+        raw=extract(text,'var entrances_default = {','};\nvar names2 =')
         embedded=json.loads('{'+re.sub(r'(?m)^(\s*)(\w+):',r'\1"\2":',raw)+'}')
         require(embedded==methods,name+' 编译清单不符')
         exposed=dict(re.findall(r'(\w+): \([^)]*\) => send\("(\w+)"',text))
@@ -60,8 +61,7 @@ def check(runtime,web=None):
             all(marker in tools for marker in ['agent.ctx.tools.restrict({allow})','dayUTC','asOfAgeMinutes','ratePct','名称带 Pct','cnTail','cryptoTail','openInterestUSD']),
             '两端行情工具、继承策略或单位约定不一致')
     broker=Path('node_modules')/identity/'dist/public-broker.mjs'
-    for tree in (ROOT,ROOT/'trading-runtime'):
-        require((tree/broker).read_bytes()==(runtime/'trading'/broker).read_bytes(),'公开行情 Broker 未同步')
+    require((pin/'style.css').read_bytes()==(web/'style.css').read_bytes(),'共享层样式未同步')
     for tree in (ROOT,ROOT/'trading-runtime'):
         for file in ('data-helper','data-broker.mjs'):
             path=broker.with_name(file)
@@ -72,5 +72,5 @@ def check(runtime,web=None):
     require(re.findall(r'^    - id: preset-(.+)$',patch,re.M)==methods['presets'],'预设不一致')
     require(re.findall(r'^          - id: tool-(.+)$',patch,re.M)==['ask-user','web','market'] and
             'search: true\n              fetch: true' in patch and
-            methods['tools']==["ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"],'工具不一致')
+            methods['tools']==["ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","draft_alert","draft_dca","draft_discard","draft_grid","draft_order","draft_recurring","draft_rule","draft_update","market_candles","market_funding_history","market_orderbook","market_overview","strategy_change","strategy_pause","strategy_status","strategy_stop","web_fetch","web_search"],'工具不一致')
     require('<title>MoneyAgent</title>' in (web/'index.html').read_text(),'标签名称错误')

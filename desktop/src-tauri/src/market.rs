@@ -14,7 +14,11 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+type Pending = Arc<Mutex<std::collections::HashMap<u64,std::sync::mpsc::Sender<Value>>>>;
 pub struct Channel {
+    pub strategy_path: Option<PathBuf>,
+    pending: Pending,
+    seq: u64,
     target: Option<PathBuf>,
     status: Arc<Mutex<Value>>,
     reader: PipeReader,
@@ -65,6 +69,7 @@ impl Channel {
         )?;
         Ok(Self {
             target,
+            strategy_path:None, pending:Default::default(), seq:0,
             status: Arc::new(Mutex::new(json!({"state":"checking"}))),
             reader,
             writer,
@@ -72,6 +77,18 @@ impl Channel {
             recent: VecDeque::new(),
         })
     }
+    pub fn decision(&mut self, input:&Value) -> Result<(u64, std::sync::mpsc::Receiver<Value>),String> {
+        if self.target.is_some() || self.strategy_path.is_none() {return Err("无效的策略入口".into());}
+        let mut wait=self.pending.lock().unwrap();
+        if wait.len()>=16 {return Err("请求过多，请稍后再试".into())}
+        self.seq+=1;
+        let (tx,rx)=std::sync::mpsc::channel();
+        let pipe=self.broker.as_mut().and_then(|b| b.stdin.as_mut()).ok_or("策略服务未启动")?;
+        writeln!(pipe,"{}",json!({"seq":self.seq,"input":input})).map_err(|_|"策略服务已断开")?;
+        wait.insert(self.seq,tx);
+        Ok((self.seq,rx))
+    }
+    pub fn forget(&self,seq:u64){self.pending.lock().unwrap().remove(&seq);}
     pub fn control(&mut self, action: &str) -> Result<Value, String> {
         let unavailable = || "同花顺服务暂不可用".to_string();
         if action != "thsStatus" {
@@ -89,11 +106,11 @@ impl Channel {
     }
     pub fn start(&mut self, node: &Path, resources: &Path) -> io::Result<()> {
         let entry = resources.join(
-            "runtime/trading/node_modules/@trading-agent/trading-core/dist/public-broker.mjs",
+            "runtime/trading/pinned/public-broker.mjs",
         );
         let data = self.target.is_some();
         let entry = if data {
-            entry.with_file_name("data-broker.mjs")
+            resources.join("runtime/trading/node_modules/@trading-agent/trading-core/dist/data-broker.mjs")
         } else {
             entry
         };
@@ -103,7 +120,7 @@ impl Channel {
             .current_dir(resources)
             .process_group(0)
             .stdin(Stdio::piped())
-            .stdout(if data { Stdio::piped() } else { Stdio::null() })
+            .stdout(if data || self.strategy_path.is_some() { Stdio::piped() } else { Stdio::null() })
             .stderr(Stdio::null());
         #[cfg(feature = "m1-test")]
         if crate::portal_test::enabled() {
@@ -131,6 +148,7 @@ impl Channel {
             command.arg("--import").arg(mock);
         }
         command.arg(entry);
+        if let Some(root)=&self.strategy_path{command.arg(root);}
         if let Some(root) = &self.target {
             command.arg(root);
             if cfg!(feature = "m1-test") || root.ends_with("diagnostics") {
@@ -144,7 +162,22 @@ impl Channel {
             self.writer.try_clone()?,
         )?;
         let mut child = command.spawn()?;
-        if let Some(out) = child.stdout.take() {
+        if self.strategy_path.is_some(){
+            self.pending=Default::default();
+            let pending=self.pending.clone();
+            let out=child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+            thread::spawn(move||{
+                for line in BufReader::new(out).lines().map_while(Result::ok){
+                    if line.len()>512*1024 {break}
+                    if let Ok(v)=serde_json::from_str::<Value>(&line){
+                        if let Some(seq)=v["seq"].as_u64(){
+                            if let Some(send)=pending.lock().unwrap().remove(&seq){let _=send.send(v);}
+                        }
+                    }
+                }
+                pending.lock().unwrap().clear();
+            });
+        } else if let Some(out) = child.stdout.take() {
             self.status = Arc::new(Mutex::new(json!({"state":"checking"})));
             let status = self.status.clone();
             thread::spawn(move || {

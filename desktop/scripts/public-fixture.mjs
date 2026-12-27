@@ -14,7 +14,7 @@ const instance=randomUUID();
 globalThis.fetch=async(url,opt)=>{
  if(url!=='https://api.hyperliquid.xyz/info'||opt.method!=='POST'||JSON.parse(opt.body).type!=='metaAndAssetCtxs')return blocked();
  log('public-instance',instance);
- return Response.json([{universe:[{name:'BTC'},{name:'ETH'}]},['50000','3000'].map(markPx=>({
+ return Response.json([{universe:[{name:'BTC',szDecimals:5,maxLeverage:40},{name:'ETH',szDecimals:4,maxLeverage:25}]},['50000','3000'].map(markPx=>({
     markPx,prevDayPx:markPx,dayNtlVlm:'8',oraclePx:markPx,openInterest:'1',funding:'0.0001'
  }))]);
 };
