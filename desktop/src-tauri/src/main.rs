@@ -194,8 +194,9 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     ] { command.env(key, data.join(directory)); }
     let mut market=market::Channel::attach(&mut command).map_err(|_| "无法建立行情管道")?;
     market.strategy_path=Some(data.clone());
-    market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;
     let mut sources=market::Channel::attach_at(&mut command,Some(data.clone())).map_err(|_| "无法建立数据源管道")?;
+    market.connect_quotes(&mut sources).map_err(|_|"盯盘数据通道启动失败")?;
+    market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;
     sources.start(&node,&resources).map_err(|_|"无法启动数据源服务")?;
     let child = command.spawn().map_err(|e| format!("无法启动自带 Node：{e}"))?;
     drop(command);
@@ -239,10 +240,15 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         return Err(format!("等待 Harness HTTP 就绪超时，日志：{}", log_path.display()));
     }
     // WebView 继续存在时检测后端异常退出，避免静默留下失效页面。
+    // Wall-clock gaps include sleep even when the monotonic timer was suspended.
+    let mut heartbeat=SystemTime::now();
     while !state.stopping.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(500));
+        let now=SystemTime::now();
+        let resumed=now.duration_since(heartbeat).map_or(true,|elapsed|elapsed>Duration::from_secs(15));
+        heartbeat=now;
         if let Some(m)=state.data_market.lock().unwrap().as_mut(){m.poll(&node,&resources);}
-        if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&node,&resources);}
+        if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&node,&resources);if resumed{m.on_resume();}}
         let mut slot = state.child.lock().unwrap();
         if let Some(child) = slot.as_mut() {
             if child.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -363,6 +369,8 @@ fn main() {
                 .item(&tauri::menu::MenuItem::with_id(app,"page-agent","Agent",true,Some("CmdOrCtrl+1"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-exchanges","交易所",true,Some("CmdOrCtrl+2"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-assets","资产",true,Some("CmdOrCtrl+3"))?)
+                .item(&tauri::menu::MenuItem::with_id(app,"page-strategies","策略",true,Some("CmdOrCtrl+4"))?)
+                .item(&tauri::menu::MenuItem::with_id(app,"page-events","记录",true,Some("CmdOrCtrl+5"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-settings","设置",true,Some("CmdOrCtrl+,"))?).build()?;
             menu.append(&submenu)?;
             let links=tauri::menu::SubmenuBuilder::with_id(app,"portal-menu","网页版")
@@ -375,7 +383,7 @@ fn main() {
                 if matches!(event.id().as_ref(),"openBrowser"|"openSafari"){
                     let _=app.state::<Arc<portal::Portal>>().local(event.id().as_ref());return
                 }
-                let page=match event.id().as_ref(){"page-agent"=>Some("agent"),"page-exchanges"=>Some("exchanges"),"page-assets"=>Some("assets"),"page-settings"=>Some("settings"),_=>None};
+                let page=match event.id().as_ref(){"page-agent"=>Some("agent"),"page-exchanges"=>Some("exchanges"),"page-assets"=>Some("assets"),"page-strategies"=>Some("strategies"),"page-events"=>Some("events"),"page-settings"=>Some("settings"),_=>None};
                 if let (Some(page),Some(shell))=(page,app.get_webview("shell")){let _=shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:navigate',{{detail:{}}}))",serde_json::to_string(page).unwrap()));}
             });
             let handle=app.handle().clone();

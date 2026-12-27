@@ -104,8 +104,8 @@ const cnTail='只能查询，不能下单。数据来自同花顺，时间是北
 // 策略，第 2 段
 const draftMarket=pick('perp 永续，spot 现货。用户没说时不填，程序按默认处理',['perp','spot']);
 const symbol=str('币种简称，例如 BTC',must);
-const alertMarket=pick('perp 永续，spot 加密现货。没指明时用 perp',['perp','spot']);
-const alertSymbol=str('币种简称如 BTC',must);
+const alertMarket=pick('perp 永续，spot 加密现货，cn_stock A 股。没指明时用 perp',['perp','spot','cn_stock']);
+const alertSymbol=str('币种简称如 BTC。股票用完整代码，A 股如 600519.SH，先用搜索工具查准',must);
 const amount=num('用户说的金额，美元。没说过就不填');
 const amountType=pick('杠杆大于 1 倍时必填：margin 指本金，position 指仓位价值。用户没说清就不填',['margin','position']);
 const leverage=int('杠杆倍数。用户没说过就不填，按 1 倍处理');

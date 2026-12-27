@@ -1,5 +1,5 @@
 {
-  "version": "0.4.1",
+  "version": "0.5.0",
   "tools": [
     "ask_user_question",
     "cn_candles",
@@ -10,10 +10,22 @@
     "cn_quote",
     "cn_screen",
     "cn_search",
+    "draft_alert",
+    "draft_dca",
+    "draft_discard",
+    "draft_grid",
+    "draft_order",
+    "draft_recurring",
+    "draft_rule",
+    "draft_update",
     "market_candles",
     "market_funding_history",
     "market_orderbook",
     "market_overview",
+    "strategy_change",
+    "strategy_pause",
+    "strategy_status",
+    "strategy_stop",
     "web_fetch",
     "web_search"
   ]

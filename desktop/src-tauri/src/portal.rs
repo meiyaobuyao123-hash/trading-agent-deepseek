@@ -316,8 +316,8 @@ impl Portal {
 pub fn valid_decision(input:&Value)->bool{
     let Some(obj)=input.as_object() else{return false};
     match input["op"].as_str(){
-        Some("list")=>obj.len()==1,
-        Some("reprice"|"switch"|"discard"|"confirm")=>obj.len()==3&&
+        Some("list"|"events"|"seen")=>obj.len()==1,
+        Some("reprice"|"switch"|"discard"|"confirm"|"notifyNow"|"pause"|"stop"|"resume"|"cancelPending")=>obj.len()==3&&
             input["id"].as_str().is_some_and(|id|id.len()==36&&id.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-'))&&
             input["rev"].as_u64().is_some_and(|rev|rev>0),
         _=>false
@@ -328,7 +328,13 @@ pub fn strategy_action(app:&AppHandle,input:&Value)->Result<Value,String>{
     let state=app.state::<Arc<DesktopState>>();
     let (seq,rx)=state.public_market.lock().unwrap().as_mut().ok_or("策略服务启动中")?.decision(input)?;
     match rx.recv_timeout(std::time::Duration::from_secs(12)){
-        Ok(v) if v.get("result").is_some()=>Ok(v["result"].clone()),
+        Ok(v) if v.get("result").is_some()=>{
+            if let Some(events)=v["result"]["events"].as_array(){
+                let n=events.iter().filter(|r|r["seen"].as_i64()==Some(0)).count();
+                if let Some(w)=app.get_window("shell"){let _=w.set_badge_label((n>0).then(||n.to_string()));}
+            }
+            Ok(v["result"].clone())
+        },
         Ok(v)=>Err(v["error"].as_str().unwrap_or("策略服务无响应").to_string()),
         Err(_)=>{
             if let Some(m)=state.public_market.lock().unwrap().as_ref(){m.forget(seq)}

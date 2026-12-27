@@ -17,6 +17,7 @@ use std::{
 type Pending = Arc<Mutex<std::collections::HashMap<u64,std::sync::mpsc::Sender<Value>>>>;
 pub struct Channel {
     pub strategy_path: Option<PathBuf>,
+    quotes: Option<(PipeReader,PipeWriter)>,
     pending: Pending,
     seq: u64,
     target: Option<PathBuf>,
@@ -69,13 +70,17 @@ impl Channel {
         )?;
         Ok(Self {
             target,
-            strategy_path:None, pending:Default::default(), seq:0,
+            strategy_path:None, quotes:None, pending:Default::default(), seq:0,
             status: Arc::new(Mutex::new(json!({"state":"checking"}))),
             reader,
             writer,
             broker: None,
             recent: VecDeque::new(),
         })
+    }
+    pub fn connect_quotes(&mut self,source:&mut Self)->io::Result<()>{
+        let (incoming,write)=io::pipe()?; let (req,outgoing)=io::pipe()?;
+        self.quotes=Some((incoming,outgoing));source.quotes=Some((req,write)); Ok(())
     }
     pub fn decision(&mut self, input:&Value) -> Result<(u64, std::sync::mpsc::Receiver<Value>),String> {
         if self.target.is_some() || self.strategy_path.is_none() {return Err("无效的策略入口".into());}
@@ -87,6 +92,11 @@ impl Channel {
         writeln!(pipe,"{}",json!({"seq":self.seq,"input":input})).map_err(|_|"策略服务已断开")?;
         wait.insert(self.seq,tx);
         Ok((self.seq,rx))
+    }
+    pub fn on_resume(&mut self){
+        if let Some(stdin)=self.broker.as_mut().and_then(|c|c.stdin.as_mut()){
+            let _=writeln!(stdin,"{}",json!({"host":"wake"}));
+        }
     }
     pub fn forget(&self,seq:u64){self.pending.lock().unwrap().remove(&seq);}
     pub fn control(&mut self, action: &str) -> Result<Value, String> {
@@ -110,7 +120,7 @@ impl Channel {
         );
         let data = self.target.is_some();
         let entry = if data {
-            resources.join("runtime/trading/node_modules/@trading-agent/trading-core/dist/data-broker.mjs")
+            resources.join("runtime/trading/pinned/data-broker.mjs")
         } else {
             entry
         };
@@ -148,7 +158,10 @@ impl Channel {
             command.arg("--import").arg(mock);
         }
         command.arg(entry);
-        if let Some(root)=&self.strategy_path{command.arg(root);}
+        if let Some(root)=&self.strategy_path{
+            command.arg(root);
+            if !cfg!(feature="m1-test") && !root.ends_with("diagnostics") {command.env("MONEYAGENT_STREAM","public");}
+        }
         if let Some(root) = &self.target {
             command.arg(root);
             if cfg!(feature = "m1-test") || root.ends_with("diagnostics") {
@@ -161,6 +174,7 @@ impl Channel {
             self.reader.try_clone()?,
             self.writer.try_clone()?,
         )?;
+        if let Some((r,w))=&self.quotes{wire(&mut command,9,r.try_clone()?,w.try_clone()?)?;command.env("MONEYAGENT_QUOTES","1");}
         let mut child = command.spawn()?;
         if self.strategy_path.is_some(){
             self.pending=Default::default();

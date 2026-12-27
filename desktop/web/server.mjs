@@ -71,7 +71,7 @@ const server=http.createServer({maxHeaderSize:16384,requestTimeout:15000,headers
       data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if(route==='trading' && contract.methods[data?.method]!=='direct')return done(403);
       if(route==='action'&&!contract.actions.includes(data?.name))return done(403);
-      if(route==='action'&&data.name==='strategy'&&(!data.input||Object.keys(data).length!==2||!['list','confirm','discard','reprice','switch'].includes(data.input.op)))return done(403);
+      if(route==='action'&&data.name==='strategy'&&(!data.input||Object.keys(data).length!==2||!['list','confirm','discard','events','seen','notifyNow','pause','stop','resume','cancelPending','reprice','switch'].includes(data.input.op)))return done(403);
       // The browser can request a native action but may never submit a value or path.
       if(route==='action'&&data.name.startsWith('ths')&&Object.keys(data).length!==1)return done(403);
     }

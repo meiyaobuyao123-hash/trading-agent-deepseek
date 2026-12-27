@@ -366,7 +366,7 @@ async function exercise(frame){
   console.log('contract match',macAudit.chars,'chars; same framework system',macAudit.system===webAudit.system);
   for(const end of ['mac','web'])assert.deepEqual(JSON.parse(readFileSync(file('ths-'+end+'.json'))),{source:true,price:true,pct:true});
   await page.locator('.ma-cards .tc-primary').click();
-  await until(async()=>await page.locator('.ma-cards').innerText().then(t=>t.includes('已确认'))&&(await native('inspect')).shell[2].includes('已确认'),15000);
+  await until(async()=>await page.locator('.ma-cards').innerText().then(t=>t.includes('运行中'))&&(await native('inspect')).shell[2].includes('运行中'),15000);
   console.log('two synthetic drafts, browser confirmation, native sync passed');
   await save();await snapshot('exchanges','交易所');await snapshot('assets','资产');await snapshot('settings','设置');
   stage('replace');

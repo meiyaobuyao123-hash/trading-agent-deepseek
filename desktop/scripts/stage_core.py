@@ -23,7 +23,7 @@ def stage(root,env,node,cached):
     else:
         repo=root/'trading-runtime/node_modules/@trading-agent/trading-core'
     shutil.copy2(root/'trading-runtime/package.json',trading/'package.json')
-    for file in ['public-broker.mjs','ui.js','style.css']:
+    for file in ['data-broker.mjs','public-broker.mjs','ui.js','style.css']:
         shutil.copy2(repo/'dist'/file,out/file)
     shutil.copy2(repo/'packages/core/src/entrances.json',out/'entrances.json')
     (out/'revision').write_text(target)
