@@ -145,7 +145,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
         print(phase,rc,json.dumps(info,ensure_ascii=False)[:600],flush=True)
         if info['egress'] or info['active'] or ((new or reference) and info['uploads']) or (sample/'state/mcp-started').exists():
             raise RuntimeError('安全检查失败 '+phase)
-        if (new or reference) and (set(info['tools'])-(set(["ask_user_question","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"]) if new else {'ask_user_question','web_search','web_fetch'})):
+        if (new or reference) and (set(info['tools'])-(set(["ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"]) if new else {'ask_user_question','web_search','web_fetch'})):
             raise RuntimeError('模型出现额外工具')
         if rc or info['stage']!='complete' or info['fail']:
             issues.append(phase+'-'+info['stage'])

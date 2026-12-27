@@ -11,7 +11,7 @@ const signal=(name,value)=>writeFileSync(join(process.cwd(),'../runtime',name),J
 import {fstatSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import {createRequire} from 'node:module';
-const endpoints=[3,4].map(fd=>{const st=fstatSync(fd);if(!st.isFIFO())process.exit(64);return [st.dev,st.ino]});
+const endpoints=[3,4,5,6].map(fd=>{const st=fstatSync(fd);if(!st.isFIFO())process.exit(64);return [st.dev,st.ino]});
 const checkPipe=`const {fstatSync}=require('node:fs');
 let safe=true;
 for(let fd=3;fd<128;fd++){
@@ -37,20 +37,25 @@ globalThis.fetch=async(input,init={})=>{
   if(url.pathname.endsWith('/messages')){
     const body=JSON.parse(init.body);
     if(body.tools?.length)signal('roster.json',body.tools.map(t=>t.name).sort());
-    const transcript=JSON.stringify(body.messages);
+    // A resumed session includes earlier answers. Only validate this user turn.
+    const turns=body.messages;
+    const prompt=turns.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).match(/客户端行情验收|双端同步验收/));
+    const transcript=JSON.stringify(turns.slice(Math.max(0,prompt)));
     const desktop=transcript.includes('客户端行情验收');
     const requested=desktop||transcript.includes('双端同步验收');
-    const completed=transcript.lastIndexOf('tool_result')>transcript.lastIndexOf(desktop?'客户端行情验收':'双端同步验收');
+    const hasPublic=transcript.includes('tool_result')&&transcript.includes('hyperliquid')&&transcript.includes('change24hPct');
+    const completed=transcript.includes('1234.56')&&transcript.includes('同花顺')&&transcript.lastIndexOf('tool_result')>transcript.lastIndexOf(desktop?'客户端行情验收':'双端同步验收');
     const message={id:'msg_test',type:'message',role:'assistant',content:[],model,
       stop_reason:null,stop_sequence:null,usage:{input_tokens:10,output_tokens:1,cache_read_input_tokens:0,cache_creation_input_tokens:0}};
     const tool=requested&&!completed;
+    if(completed)signal(desktop?'ths-mac.json':'ths-web.json',{source:transcript.includes('同花顺'),price:transcript.includes('1234.56'),pct:transcript.includes('1.735669')});
     if(completed)signal(desktop?'desktop-reply.json':'market-reply.json',{price:transcript.includes(desktop?'3000':'50000'),source:transcript.includes('hyperliquid'),
       units:/"ratePct":"0\.01"/.test(transcript.replaceAll('\\','')) && transcript.includes('change24hPct'),
       zoned:/\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d/.test(transcript)});
     const events=tool?[
       {type:'message_start',message},
-      {type:'content_block_start',index:0,content_block:{type:'tool_use',id:'toolu_quote',name:'market_overview',input:{}}},
-      {type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify({coins:[desktop?'ETH':'BTC']})}},
+      {type:'content_block_start',index:0,content_block:{type:'tool_use',id:hasPublic?'toolu_cn':'toolu_quote',name:hasPublic?'cn_quote':'market_overview',input:{}}},
+      {type:'content_block_delta',index:0,delta:{type:'input_json_delta',partial_json:JSON.stringify(hasPublic?{codes:['600519.SH']}:{coins:[desktop?'ETH':'BTC']})}},
       {type:'content_block_stop',index:0},
       {type:'message_delta',delta:{stop_reason:'tool_use',stop_sequence:null},usage:{output_tokens:9}},
       {type:'message_stop'}]:[{type:'message_start',message},

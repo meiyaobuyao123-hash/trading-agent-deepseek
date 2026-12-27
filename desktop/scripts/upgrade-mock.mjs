@@ -142,7 +142,7 @@ try{
     }
     verify(result.received&&result.auth,'synthetic-auth');
     verify(result.reply,'reply');
-    if(product)verify(result.tools.join(',')===(market?'ask_user_question,market_candles,market_funding_history,market_orderbook,market_overview,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
+    if(product)verify(result.tools.join(',')===(market?'ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,market_candles,market_funding_history,market_orderbook,market_overview,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
   }
   await sleep(1300);
   if (phase==='upgrade')verify(!existsSync(join(state,'mcp-started')),'mcp-block');

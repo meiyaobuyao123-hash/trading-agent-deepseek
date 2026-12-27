@@ -61,7 +61,7 @@ def run(mode):
             assert json.loads((test/'runtime/pipe-check.json').read_bytes())=={'child':True,'pty':True},'行情管道泄漏'
             print('子进程和 PTY 未继承行情管道',flush=True)
             pids=children(process)
-            assert meta['pid'] in pids and len(pids)>=(3 if mode=='busy' else 4)
+            assert meta['pid'] in pids and len(pids)>=(4 if mode=='busy' else 5)
             env.update(DSH_TEST_RUN=str(runs.data),DSH_TEST_APP_RUN=str(test),DSH_TEST_PIPE=str(left.fileno()))
             result=sp.run([NODE,DESKTOP/'scripts/portal-flow.mjs',mode,str(port)],env=env,
                 cwd=runs.data,pass_fds=(left.fileno(),),stdin=sp.DEVNULL,stderr=sp.DEVNULL,timeout=2300 if mode=='clock' else 860)

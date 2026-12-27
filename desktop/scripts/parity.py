@@ -62,9 +62,15 @@ def check(runtime,web=None):
     broker=Path('node_modules')/identity/'dist/public-broker.mjs'
     for tree in (ROOT,ROOT/'trading-runtime'):
         require((tree/broker).read_bytes()==(runtime/'trading'/broker).read_bytes(),'公开行情 Broker 未同步')
+    for tree in (ROOT,ROOT/'trading-runtime'):
+        for file in ('data-helper','data-broker.mjs'):
+            path=broker.with_name(file)
+            require((tree/path).read_bytes()==(runtime/'trading'/path).read_bytes(),'同花顺构建物不同步')
+    require(hashlib.sha256((runtime/'trading'/broker.with_name('data-helper')).read_bytes()).hexdigest()=='bc563da8106abe8940066362a89f89ec388773e1b6b2beea867ad91da063b1f0','data-helper 指纹变化')
+    require('function ThsSection(' in desktop and extract(desktop,'function ThsSection(','function Shell(')==extract(browser,'function ThsSection(','function Shell('),'数据源界面不一致')
     patch=(runtime/'harness/trading/trading.patch.yml').read_text()
     require(re.findall(r'^    - id: preset-(.+)$',patch,re.M)==methods['presets'],'预设不一致')
     require(re.findall(r'^          - id: tool-(.+)$',patch,re.M)==['ask-user','web','market'] and
             'search: true\n              fetch: true' in patch and
-            methods['tools']==["ask_user_question","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"],'工具不一致')
+            methods['tools']==["ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"],'工具不一致')
     require('<title>MoneyAgent</title>' in (web/'index.html').read_text(),'标签名称错误')

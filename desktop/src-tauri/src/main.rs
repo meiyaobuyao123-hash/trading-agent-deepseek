@@ -23,6 +23,7 @@ use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WebviewBui
 
 struct DesktopState {
     child: Mutex<Option<Child>>,
+    data_market: Mutex<Option<market::Channel>>,
     public_market: Mutex<Option<market::Channel>>,
     stopping: AtomicBool,
     port: AtomicU16,
@@ -107,7 +108,7 @@ fn terminate_tree(mut child: Child) {
 fn stop(state: &DesktopState) {
     state.stopping.store(true, Ordering::SeqCst);
     if let Some(child) = state.child.lock().unwrap().take() { terminate_tree(child); }
-    drop(state.public_market.lock().unwrap().take());
+    drop(state.public_market.lock().unwrap().take());drop(state.data_market.lock().unwrap().take());
 }
 
 fn show_error(app: &tauri::AppHandle, message: &str, log: &Path) {
@@ -193,6 +194,8 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     ] { command.env(key, data.join(directory)); }
     let mut market=market::Channel::attach(&mut command).map_err(|_| "无法建立行情管道")?;
     market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;
+    let mut sources=market::Channel::attach_at(&mut command,Some(data.clone())).map_err(|_| "无法建立数据源管道")?;
+    sources.start(&node,&resources).map_err(|_|"无法启动数据源服务")?;
     let child = command.spawn().map_err(|e| format!("无法启动自带 Node：{e}"))?;
     drop(command);
     let pid = child.id();
@@ -200,6 +203,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         let mut slot = state.child.lock().unwrap();
         if state.stopping.load(Ordering::SeqCst) { terminate_tree(child); return Ok(()); }
         *slot = Some(child);
+        *state.data_market.lock().unwrap()=Some(sources);
         *state.public_market.lock().unwrap()=Some(market);
     }
     let deadline = Instant::now() + Duration::from_secs(90);
@@ -236,6 +240,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     // WebView 继续存在时检测后端异常退出，避免静默留下失效页面。
     while !state.stopping.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(500));
+        if let Some(m)=state.data_market.lock().unwrap().as_mut(){m.poll(&node,&resources);}
         if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&node,&resources);}
         let mut slot = state.child.lock().unwrap();
         if let Some(child) = slot.as_mut() {
@@ -329,7 +334,7 @@ fn main() {
             }
             app.manage(portal::Portal::new());
             app.manage(trading::Broker::start(&resources,&data)?);
-            let state=Arc::new(DesktopState{child:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
+            let state=Arc::new(DesktopState{child:Mutex::new(None),data_market:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
             app.manage(state.clone());
             portal::start_clock(app.handle().clone(),state.clone());
             let page=state.clone();
@@ -373,7 +378,7 @@ fn main() {
                 if let (Some(page),Some(shell))=(page,app.get_webview("shell")){let _=shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:navigate',{{detail:{}}}))",serde_json::to_string(page).unwrap()));}
             });
             let handle=app.handle().clone();
-            thread::spawn(move||{if let Err(error)=launch(handle.clone(),state.clone(),data.clone(),resources){if !state.stopping.load(Ordering::SeqCst){show_error(&handle,&error,&data.join("logs"));if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}drop(state.public_market.lock().unwrap().take());}}});
+            thread::spawn(move||{if let Err(error)=launch(handle.clone(),state.clone(),data.clone(),resources){if !state.stopping.load(Ordering::SeqCst){show_error(&handle,&error,&data.join("logs"));if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}drop(state.public_market.lock().unwrap().take());drop(state.data_market.lock().unwrap().take());}}});
             Ok(())
         }).on_window_event(|window,event|{
             if let tauri::WindowEvent::CloseRequested{api,..}=event{

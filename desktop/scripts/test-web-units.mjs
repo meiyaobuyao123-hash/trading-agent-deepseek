@@ -50,7 +50,7 @@ async function simulate(events,token=true,code='') {
   const finished=new Promise(resolve=>finish=resolve);
   runInNewContext(browser,{
     require:()=>({mount:(call,portal,actions)=>{
-      state.rpc=Promise.all([call({method:'view'}),portal.open(),portal.status(),portal.handoff({replace:'abc'}),portal.handoff({})]);
+      state.rpc=Promise.all([call({method:'view'}),portal.open(),portal.status(),portal.handoff({replace:'abc'}),portal.handoff({}),portal.ths('thsStatus')]);
       actions.openGuide('https://example.invalid/');
       return ()=>state.unmounted++;
     }}),location:{hash:'#'+code,reload(){state.reload=true}},history:{replaceState(){state.cleared=true}},
@@ -86,7 +86,7 @@ test('心跳恢复后重置预算，弹出窗口与复制权限保留',async()=>
 test('片段登录、前后台事件、交接和回退恢复',async()=>{
  const s=await simulate(['update\nforeground\nbackground\n',401],false,'synthetic');
  assert.deepEqual(s.updates,['trading:updated','foreground','background']);
- assert.deepEqual(await s.rpc,[true,undefined,'ready',undefined,undefined]);
+ assert.deepEqual(await s.rpc,[true,undefined,'ready',undefined,undefined,true]);
  assert.equal(s.recorded,true);assert.equal(s.cleared,true);s.show({persisted:true});assert.equal(s.reload,true);
 });
 const addr='127.0.0.1:3190';
@@ -115,6 +115,13 @@ for(const [name,status,...params] of [
  ['刷新',200,'/api/trading',{method:'refresh'}],['重复 Host',403,'/',null,{host:[addr,addr]}],
  ['跨来源',403,'/api/bootstrap',null,{origin:['https://example.invalid']}],['Cookie 不能代替授权',401,'/api/bootstrap',null,{authorization:[]},{cookie:'test'}],
  ['非白名单路由',404,'/api/query'],['网页不能保存',403,'/api/trading',{method:'save'}],['错误方法',405,'/api/trading'],
+ ['同花顺状态',200,'/api/action',{name:'thsStatus'}],
+ ['只通知宿主录入',200,'/api/action',{name:'thsPrompt'}],
+ ['自检',200,'/api/action',{name:'thsCheck'}],
+ ['由宿主确认删除',200,'/api/action',{name:'thsRemove'}],
+ ['禁止读取',403,'/api/action',{name:'thsRead'}],
+ ['禁止提交同花顺输入',403,'/api/action',{name:'thsPrompt',value:'dummy'}],
+ ['禁止自带路径',403,'/api/action',{name:'thsCheck',entry:'x'}],
  ['任意操作',403,'/api/action',{name:'exec'}],['超长正文',413,'/api/action',{name:'a'.repeat(16384)}],
  ['正文类型',415,'/api/action',{}, {},{'content-type':'text/plain'}]
 ])test(name,async()=>assert.equal(await send(...params),status));

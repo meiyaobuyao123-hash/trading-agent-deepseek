@@ -68,13 +68,19 @@ async function save(){
   else{
   await page.locator('.tc-rail [aria-label="交易所"]').click();
   await page.locator('.tc-empty button').click();}
+  stage('handoff: dialog');
   await until(async()=>(await native('inspect')).shell[3].includes('连接交易所'));
   if(page)assert.equal(await page.locator('.tc-dialog').count(),0);
   for(const hint of ['创建 Key','打开安全输入面板','保存到钥匙串']){
     await control('next');await sleep(350);
-    await until(async()=>(await native('inspect')).shell[3].includes(hint));
+    stage('handoff: '+hint);
+    try{await until(async()=>(await native('inspect')).shell[3].includes(hint))}
+    catch(e){
+      const {shell}=await native('inspect');
+      console.log('wizard flags', ['创建 Key','打开安全输入面板','保存到钥匙串','拒绝','失败','无法','取消','超时','无效','请核对','网络'].map(k=>shell[3].includes(k)));throw e;
+    }
   }
-  const at=Date.now();await control('next');
+  stage('handoff: save');const at=Date.now();await control('next');
   if(!page){await until(async()=>(await native('inspect')).shell[2].includes('新连接'));return}
   await page.locator('.tc-links').getByText('新连接',{exact:true}).waitFor({timeout:5000});
   const elapsed=Date.now()-at;console.log('保存同步 ms',elapsed);assert.ok(elapsed<=5000);
@@ -250,6 +256,11 @@ async function snapshot(key,title){
   }else{
     assert.ok(!info.shown);
     const web=await page.locator('#trading-shell > .tc-shell').innerText();
+    if(key==='settings'){
+      assert.ok(mac.includes('同花顺')&&mac.includes('正常')&&!mac.includes('SYNTHETIC_'));
+      assert.equal(await page.locator('#pref-数据源 input').count(),0);
+      assert.ok(web.includes('同花顺')&&web.includes('正常')&&!web.includes('SYNTHETIC_'));
+    }
     const fields=key==='assets'?['新连接','USDT','余额','持仓','挂单']:key==='exchanges'?['新连接','最近检查','管理']:['在浏览器中打开','网页','刷新','模型'];
     console.log('missing field indices',fields.map((t,i)=>[i,mac.includes(t),web.includes(t)]).filter(([,a,b])=>!a||!b));
     assert.ok(fields.every(text=>mac.includes(text)&&web.includes(text)));
@@ -333,6 +344,7 @@ async function exercise(frame){
   await security(frame);
   await chat(frame);
   await snapshot('agent','Agent');
+  for(const end of ['mac','web'])assert.deepEqual(JSON.parse(readFileSync(file('ths-'+end+'.json'))),{source:true,price:true,pct:true});
   await save();await snapshot('exchanges','交易所');await snapshot('assets','资产');await snapshot('settings','设置');
   stage('replace');
   await page.locator('.tc-rail [aria-label="交易所"]').click();

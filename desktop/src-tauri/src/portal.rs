@@ -290,6 +290,10 @@ impl Portal {
                         };
                         shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:connect',{{detail:{entry}}}))")).map(|_|Value::Null).map_err(|_|"无法打开客户端".to_owned())
                     }
+                    Some(a @ ("thsStatus" | "thsPrompt" | "thsCheck" | "thsRemove")) => {
+                        if !data.as_object().is_some_and(|args| args.len() == 1) {return denied;}
+                        data_action(app,a)
+                    },
                     Some(action) => self.local(action),
                     None => return denied,
                 }
@@ -304,6 +308,11 @@ impl Portal {
             },
         )
     }
+}
+pub fn data_action(app:&AppHandle,action:&str)->Result<Value,String>{
+    let state=app.state::<Arc<DesktopState>>();
+    let mut service=state.data_market.lock().unwrap();
+    service.as_mut().ok_or("数据源正在启动")?.control(action)
 }
 pub fn show(app: &AppHandle) {
     if let Some(shell) = app.get_window("shell") {

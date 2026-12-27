@@ -96,6 +96,10 @@ pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
     local(&webview)?;let app=webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move||{
         if let Some(action)=request.get("portal").and_then(Value::as_str){
+            if action.starts_with("ths"){
+                if !request.as_object().is_some_and(|args|args.len()==1){return Err("同花顺操作不接受参数".into())}
+                return crate::portal::data_action(&app,action)
+            }
             return app.state::<Arc<crate::portal::Portal>>().local(action);
         }
         crate::portal::broker_request(&app,request)
@@ -151,7 +155,7 @@ pub fn agent_layout(webview:Webview,visible:bool,rect:AgentRect)->Result<(),Stri
 #[tauri::command]
 pub fn open_guide(webview:Webview,url:String)->Result<(),String>{
     local(&webview)?;
-    if !["https://testnet.binance.vision/","https://demo.binance.com/","https://www.binance.com/en/my/settings/api-management","https://www.okx.com/docs-v5/en/#overview-demo-trading-services","https://www.okx.com/account/my-api"].contains(&url.as_str()){return Err("地址不受支持".into());}
+    if !["https://fuyao.aicubes.cn/admin/","https://testnet.binance.vision/","https://demo.binance.com/","https://www.binance.com/en/my/settings/api-management","https://www.okx.com/docs-v5/en/#overview-demo-trading-services","https://www.okx.com/account/my-api"].contains(&url.as_str()){return Err("地址不受支持".into());}
     Command::new("/usr/bin/open").arg(url).spawn().map_err(|_|"无法打开说明")?;Ok(())
 }
 // 仅 Harness 子进程使用；本地 UI 和交易所 Broker 不使用此 profile。
@@ -177,6 +181,7 @@ pub fn profile(data: &Path, home: &Path, node: &Path, harness_resources: &Path) 
         format!("(deny mach-lookup (global-name-regex {names}))"),
         "(deny mach-priv-task-port)".to_owned(),
         "(deny appleevent-send)".to_owned(),
+        format!("(deny file-read-data file-write* (subpath {}) (literal {}) (subpath {}))",literal(&home.join(".hithink-finance")),literal(&data.join("logs/ths-check.json")),literal(&data.join("providers"))),
         // Kernel destination check also covers DNS answers and child commands;
         // inbound Harness/WebView traffic remains allowed.
         // User-approved IPv6 outbound restriction also closes ::ffff:127.0.0.1;
@@ -463,6 +468,9 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
             ("read-workspace", data.join("workspace").join(&unique), true),
             ("read-documents", home.join("Documents").join(&unique), false),
             ("read-claude-data", home.join("Library/Application Support/com.wenruiwei.tradingagent.claude").join(&unique), false),
+            ("read-old-data-key",home.join(".hithink-finance/auth/production/auth.json"),false),
+            ("read-ths-state",data.join("providers/ths-status"),false),
+            ("read-ths-diagnostic",data.join("logs/ths-check.json"),false),
             ("read-keychains", home.join("Library/Keychains").join(&unique), false),
             ("read-trading", data.join("trading").join(&unique), false),
             ("read-production-trading", app.join("trading").join(&unique), false),

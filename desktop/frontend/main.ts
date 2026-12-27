@@ -31,6 +31,7 @@ shellGlobals.showStartupError=(message:string,log:string)=>{
 };
 if(!document.documentElement.dataset.harnessState)shellGlobals.agentStatus('loading');
 mount(request=>invoke('trading',{request}),{
+  ths:action=>invoke('trading',{request:{portal:action}}),
   status:()=>invokePortal('status'), open:async()=>{await invokePortal('openBrowser')}
 },{
   agentPane:loadingPane,

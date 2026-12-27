@@ -71,6 +71,8 @@ const server=http.createServer({maxHeaderSize:16384,requestTimeout:15000,headers
       data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
       if(route==='trading' && contract.methods[data?.method]!=='direct')return done(403);
       if(route==='action'&&!contract.actions.includes(data?.name))return done(403);
+      // The browser can request a native action but may never submit a value or path.
+      if(route==='action'&&data.name.startsWith('ths')&&Object.keys(data).length!==1)return done(403);
     }
     const {status,body}=await rpc(route,auth,data);
     if(route!=='events'||status!==200||res.destroyed)return done(status,body);
