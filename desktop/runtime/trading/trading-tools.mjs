@@ -171,6 +171,15 @@ const sec=[
  ['sec_market','查港股和美股现在开不开市、下次开盘时间、今天是不是半日市。',{market:pick('不填就两个市场都查',['hk','us'])}]
 ];
 const secTail='数据来自富途。回答写明币种和行情时间，quoteLevel 是延迟行情时要说明。港股用港币，美股用美元，不自动换算。只能查询和设提醒，不能下单。没连接时，请用户打开 OpenD 并在交易所页连接。查不到就说没拿到和原因，不用网页价格代替。';
+
+// 判断记录，第 5 段
+const journal=[
+ ['journal_add','记下用户对行情的一个判断，到期由程序核对对错。只在用户要求记录时用，保存后不能修改。当时的价格由程序自动附上。',
+  {market:alertMarket,symbol:alertSymbol,direction:pick('看多 long，看空 short，震荡 range',['long','short','range'],must),basis:str('依据',must),trigger:str('什么情况下入场'),invalidation:str('什么情况说明判断错了'),stopLossPrice:num('止损价'),confidence:pick('把握程度',['low','medium','high']),days:int('观察几天，1 到 90')}],
+ ['journal_list','查以前记下的判断、对错和正确率。不足 20 条时，说明样本太少。',{symbol:str('只看一个标的时填'),status:pick('默认 all',['all','open','done']),limit:int('1 到 20，默认 10')}],
+ ['journal_close','提前结束一条判断，按现在的价格核对。用户要求时才用。',{id:str('记录编号，来自 journal_list',must),note:str('用户补充的话')}]
+];
+const journalTail='对错由程序核对，只转述返回的结果。';
 // Source evidence is created by the product, never taken from tool parameters.
 async function evidence(agent){
   const session=agent?.session;
@@ -192,13 +201,13 @@ export function apply(ctx){
   // 预设是会话的父作用域，白名单必须在会话上生效，否则会连预设工具也一起挡掉。
   const preset=scopeOf(ctx);
   if(!preset)throw Error('缺少 trading 预设作用域');
-  const allow=['ask_user_question','cn_candles','cn_dragon_tiger','cn_fundamentals','cn_limit_up','cn_news','cn_quote','cn_screen','cn_search','draft_alert','draft_dca','draft_discard','draft_grid','draft_order','draft_recurring','draft_rule','draft_update','ht_cohort_history','ht_cohort_now','ht_coin_positions','ht_wallet','market_candles','market_funding_history','market_orderbook','market_overview','sec_candles','sec_market','sec_quote','sec_search','strategy_change','strategy_pause','strategy_status','strategy_stop','web_fetch','web_search'];
+  const allow=['ask_user_question','cn_candles','cn_dragon_tiger','cn_fundamentals','cn_limit_up','cn_news','cn_quote','cn_screen','cn_search','draft_alert','draft_dca','draft_discard','draft_grid','draft_order','draft_recurring','draft_rule','draft_update','ht_cohort_history','ht_cohort_now','ht_coin_positions','ht_wallet','journal_add','journal_close','journal_list','market_candles','market_funding_history','market_orderbook','market_overview','sec_candles','sec_market','sec_quote','sec_search','strategy_change','strategy_pause','strategy_status','strategy_stop','web_fetch','web_search'];
   ctx.on('agent/created',({agent})=>{
     if(!scopeChainOf(agent).includes(preset))return;
     // 销毁时由会话自身的 effect 清理。
     agent.ctx.tools.restrict({allow});
   },{global:true});
-  for(const [tools,tail] of [[drafts,draftTail],[strategies,strategiesTail],[chain,chainTail],[sec,secTail]])for(const [name,desc,parameters] of tools){
+  for(const [tools,tail] of [[drafts,draftTail],[strategies,strategiesTail],[chain,chainTail],[sec,secTail],[journal,journalTail]])for(const [name,desc,parameters] of tools){
     const tool=defineTool({
       name,host:'independent',description:desc+tail,parameters,timeoutMs:111000,
       isConcurrencySafe:()=>false,

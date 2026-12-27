@@ -296,7 +296,7 @@ impl Portal {
                     },
                     Some("strategy")=>{
                         if !data.as_object().is_some_and(|args| args.len()==2)||!valid_decision(&data["input"]) {return denied;}
-                        strategy_action(app,&data["input"])
+                        strategy_origin(app,&data["input"],"web")
                     },
                     Some(a @ ("thsStatus" | "thsPrompt" | "thsCheck" | "thsRemove")) => {
                         if !data.as_object().is_some_and(|args| args.len() == 1) {return denied;}
@@ -320,8 +320,10 @@ impl Portal {
 pub fn valid_decision(input:&Value)->bool{
     let Some(obj)=input.as_object() else{return false};
     match input["op"].as_str(){
-        Some("list"|"events"|"seen")=>obj.len()==1,
-        Some("reprice"|"switch"|"discard"|"confirm"|"notifyNow"|"pause"|"stop"|"resume"|"cancelPending")=>obj.len()==3&&
+        Some("list"|"events"|"seen"|"paper")=>obj.len()==1,
+        Some("limits")=>obj.len()==3&&input["approved"]==true&&input["value"].as_object().is_some_and(|a|a.len()==5&&a.values().all(|v|v.as_f64().is_some_and(|n|n>0.0&&n<=1e9))),
+        Some("resetPaper"|"pauseAll")=>obj.len()==2&&input["approved"]==true,
+        Some("flatten"|"reprice"|"switch"|"discard"|"confirm"|"notifyNow"|"pause"|"stop"|"resume"|"cancelPending")=>obj.len()==3&&
             input["id"].as_str().is_some_and(|id|id.len()==36&&id.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-'))&&
             input["rev"].as_u64().is_some_and(|rev|rev>0),
         _=>false
@@ -354,9 +356,13 @@ pub fn source_action(app:&AppHandle,input:&Value,browser:bool)->Result<Value,Str
     }
 }
 pub fn strategy_action(app:&AppHandle,input:&Value)->Result<Value,String>{
+    strategy_origin(app,input,"desktop")
+}
+fn strategy_origin(app:&AppHandle,input:&Value,via:&str)->Result<Value,String>{
     if !valid_decision(input){return Err("无效操作".into())}
+    let mut payload=input.clone();payload["via"]=json!(via);
     let state=app.state::<Arc<DesktopState>>();
-    let (seq,rx)=state.public_market.lock().unwrap().as_mut().ok_or("策略服务启动中")?.decision(input)?;
+    let (seq,rx)=state.public_market.lock().unwrap().as_mut().ok_or("策略服务启动中")?.decision(&payload)?;
     match rx.recv_timeout(std::time::Duration::from_secs(12)){
         Ok(v) if v.get("result").is_some()=>{
             if let Some(events)=v["result"]["events"].as_array(){

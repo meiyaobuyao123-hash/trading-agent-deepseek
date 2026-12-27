@@ -170,7 +170,7 @@ try{
     verify(result.received&&result.auth,'synthetic-auth');
     verify(result.reply,'reply');
     if(phase==='fresh')verify(result.rejections===negative.length,'negative-count');
-    if(product)verify(result.tools.join(',')===(prior&&phase==='seed'?process.env.TEST_PRIOR_TOOLS:market?'ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,draft_alert,draft_dca,draft_discard,draft_grid,draft_order,draft_recurring,draft_rule,draft_update,ht_cohort_history,ht_cohort_now,ht_coin_positions,ht_wallet,market_candles,market_funding_history,market_orderbook,market_overview,sec_candles,sec_market,sec_quote,sec_search,strategy_change,strategy_pause,strategy_status,strategy_stop,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
+    if(product)verify(result.tools.join(',')===(prior&&phase==='seed'?process.env.TEST_PRIOR_TOOLS:market?'ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,draft_alert,draft_dca,draft_discard,draft_grid,draft_order,draft_recurring,draft_rule,draft_update,ht_cohort_history,ht_cohort_now,ht_coin_positions,ht_wallet,journal_add,journal_close,journal_list,market_candles,market_funding_history,market_orderbook,market_overview,sec_candles,sec_market,sec_quote,sec_search,strategy_change,strategy_pause,strategy_status,strategy_stop,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
   }
   await sleep(1300);
   if (phase==='upgrade')verify(!existsSync(join(state,'mcp-started')),'mcp-block');
