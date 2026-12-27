@@ -290,6 +290,10 @@ impl Portal {
                         };
                         shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:connect',{{detail:{entry}}}))")).map(|_|Value::Null).map_err(|_|"无法打开客户端".to_owned())
                     }
+                    Some("sources")=>{
+                        if !data.as_object().is_some_and(|a|a.len()==2){return denied;}
+                        source_action(app,&data["input"],true)
+                    },
                     Some("strategy")=>{
                         if !data.as_object().is_some_and(|args| args.len()==2)||!valid_decision(&data["input"]) {return denied;}
                         strategy_action(app,&data["input"])
@@ -321,6 +325,32 @@ pub fn valid_decision(input:&Value)->bool{
             input["id"].as_str().is_some_and(|id|id.len()==36&&id.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-'))&&
             input["rev"].as_u64().is_some_and(|rev|rev>0),
         _=>false
+    }
+}
+pub fn source_action(app:&AppHandle,input:&Value,browser:bool)->Result<Value,String>{
+    let bad=||"操作未获准".to_owned();
+    let obj=input.as_object().ok_or_else(bad)?;
+    let op=input["op"].as_str().ok_or_else(bad)?;
+    if browser && !matches!(op,"view"|"status"){return Err(bad())}
+    let port=||input["port"].as_u64().is_some_and(|v|(1024..=65535).contains(&v));
+    let valid=match op{
+        "view"|"status"|"htPrompt"|"htRemove"|"quotesOff"|"refresh"|"fundOff"|"scan"|"accept"|"cancelScan"|"poll"|"cancelInspect"|"opendOff"=>obj.len()==1,
+        "quotesConnect"|"inspect"=>obj.len()==2&&port(),
+        "save"=>obj.len()==3&&port()&&input["selected"].as_array().is_some_and(|a|(1..=8).contains(&a.len())&&a.iter().all(|v|v.as_str().is_some_and(|s|s.len()==24&&s.bytes().all(|c|c.is_ascii_hexdigit())))),
+        _=>false
+    };
+    if !valid{return Err(bad())}
+    if !matches!(op,"htPrompt"|"htRemove"|"status"|"quotesConnect"|"quotesOff"){
+        return app.state::<Arc<Broker>>().holdings(input)
+    }
+    let state=app.state::<Arc<DesktopState>>();
+    let (seq,rx)=state.data_market.lock().unwrap().as_mut().ok_or_else(bad)?.decision(input)?;
+    match rx.recv_timeout(std::time::Duration::from_secs(160)){
+        Ok(v) if v.get("result").is_some()=>Ok(v["result"].clone()),
+        _=>{
+            if let Some(m)=state.data_market.lock().unwrap().as_ref(){m.forget(seq)}
+            Err("请在客户端检查数据源状态和网络".into())
+        }
     }
 }
 pub fn strategy_action(app:&AppHandle,input:&Value)->Result<Value,String>{

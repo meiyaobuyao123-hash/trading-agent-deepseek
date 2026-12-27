@@ -27,7 +27,7 @@ impl Broker {
     pub fn start(resources:&Path,data:&Path)->Result<Arc<Self>,String>{
         let node=resources.join("runtime/node/bin/node");
         let package=resources.join("runtime/trading/node_modules/@trading-agent/trading-core/dist");
-        let mut entry=package.join("broker.mjs");
+        let mut entry=resources.join("runtime/trading/pinned/broker.mjs");
         #[cfg(feature="m1-test")]
         { entry = crate::test_isolation::LAUNCH.get().expect("isolated launch").broker.clone(); }
         let mut child=Command::new(node).arg(entry).arg(data).arg("com.wenruiwei.tradingagent.deepseek").arg(package.join("exchange-helper"))
@@ -63,10 +63,22 @@ impl Broker {
         result
     }
     fn dispatch(&self,request:Value)->Result<Value,String>{
+        if crate::portal::contract()["methods"].get(request["method"].as_str().unwrap_or_default()).is_none(){return Err("不接受此连接操作".into())}
+        self.send(request)
+    }
+    pub(crate) fn holdings(&self,input:&Value)->Result<Value,String>{
+        if cfg!(feature="m1-test"){
+            return if input["op"]=="view"{Ok(serde_json::json!({"opend":{"configured":false,"items":[]},"fund":{"items":[],"state":"未连接"}}))}else{Err("隔离测试不能连接真实服务".into())}
+        }
+        static NUMBER:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);
+        let n=NUMBER.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+        self.send(serde_json::json!({"method":"externalHoldings","id":format!("----{n:032x}"),"args":[input]}))
+    }
+    fn send(&self,request:Value)->Result<Value,String>{
         let id=request.get("id").and_then(Value::as_str).ok_or("请求无效")?.to_owned();
-        if id.len()!=36 || !id.bytes().all(|x|x.is_ascii_hexdigit()||x==b'-'){return Err("请求无效".into());}
+        if (id.starts_with("----")&&request["method"]!="externalHoldings") || id.len()!=36 || !id.bytes().all(|x|x.is_ascii_hexdigit()||x==b'-'){return Err("请求无效".into());}
         let method=request.get("method").and_then(Value::as_str).ok_or("操作无效")?;
-        if crate::portal::contract()["methods"].get(method).is_none(){return Err("不接受此连接操作".into());}
+        if method!="externalHoldings"&&crate::portal::contract()["methods"].get(method).is_none(){return Err("不接受此连接操作".into());}
         let args=request.get("args").and_then(Value::as_array).ok_or("参数无效")?;if args.len()>1{return Err("参数无效".into());}
         let (sender,receiver)=mpsc::channel();self.pending.lock().unwrap().insert(id.clone(),sender);
         let bytes=serde_json::to_vec(&request).map_err(|_|"请求无效")?;
@@ -96,6 +108,10 @@ pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
     local(&webview)?;let app=webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move||{
         if let Some(action)=request.get("portal").and_then(Value::as_str){
+            if action=="sources"{
+                if !request.as_object().is_some_and(|args|args.len()==2){return Err("数据源参数非法".into())}
+                return crate::portal::source_action(&app,&request["input"],false)
+            }
             if action=="strategy"{
                 if !request.as_object().is_some_and(|args|args.len()==2){return Err("策略参数非法".into())}
                 return crate::portal::strategy_action(&app,&request["input"])
@@ -159,7 +175,7 @@ pub fn agent_layout(webview:Webview,visible:bool,rect:AgentRect)->Result<(),Stri
 #[tauri::command]
 pub fn open_guide(webview:Webview,url:String)->Result<(),String>{
     local(&webview)?;
-    if !["https://fuyao.aicubes.cn/admin/","https://testnet.binance.vision/","https://demo.binance.com/","https://www.binance.com/en/my/settings/api-management","https://www.okx.com/docs-v5/en/#overview-demo-trading-services","https://www.okx.com/account/my-api"].contains(&url.as_str()){return Err("地址不受支持".into());}
+    if !["https://openapi.futunn.com/futu-api-doc/quick/opend-base.html","https://fuyao.aicubes.cn/admin/","https://testnet.binance.vision/","https://demo.binance.com/","https://www.binance.com/en/my/settings/api-management","https://www.okx.com/docs-v5/en/#overview-demo-trading-services","https://www.okx.com/account/my-api"].contains(&url.as_str()){return Err("地址不受支持".into());}
     Command::new("/usr/bin/open").arg(url).spawn().map_err(|_|"无法打开说明")?;Ok(())
 }
 // 仅 Harness 子进程使用；本地 UI 和交易所 Broker 不使用此 profile。

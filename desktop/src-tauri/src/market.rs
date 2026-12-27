@@ -83,13 +83,14 @@ impl Channel {
         self.quotes=Some((incoming,outgoing));source.quotes=Some((req,write)); Ok(())
     }
     pub fn decision(&mut self, input:&Value) -> Result<(u64, std::sync::mpsc::Receiver<Value>),String> {
-        if self.target.is_some() || self.strategy_path.is_none() {return Err("无效的策略入口".into());}
+        if self.target.is_none() && self.strategy_path.is_none() {return Err("无效的策略入口".into());}
         let mut wait=self.pending.lock().unwrap();
         if wait.len()>=16 {return Err("请求过多，请稍后再试".into())}
         self.seq+=1;
         let (tx,rx)=std::sync::mpsc::channel();
         let pipe=self.broker.as_mut().and_then(|b| b.stdin.as_mut()).ok_or("策略服务未启动")?;
-        writeln!(pipe,"{}",json!({"seq":self.seq,"input":input})).map_err(|_|"策略服务已断开")?;
+        let msg=if self.target.is_some(){json!({"method":"sources","seq":self.seq,"id":format!("ui-{}",self.seq),"args":input})}else{json!({"seq":self.seq,"input":input})};
+        writeln!(pipe,"{}",msg).map_err(|_|"策略服务已断开")?;
         wait.insert(self.seq,tx);
         Ok((self.seq,rx))
     }
@@ -194,12 +195,17 @@ impl Channel {
         } else if let Some(out) = child.stdout.take() {
             self.status = Arc::new(Mutex::new(json!({"state":"checking"})));
             let status = self.status.clone();
+            self.pending=Default::default();let pending=self.pending.clone();
             thread::spawn(move || {
                 for line in BufReader::new(out).lines().map_while(Result::ok) {
                     if line.len() > 2048 {
                         break;
                     }
                     if let Ok(obj) = serde_json::from_str::<Value>(&line) {
+                        if let Some(seq)=obj["seq"].as_u64(){
+                            if let Some(send)=pending.lock().unwrap().remove(&seq){let _=send.send(obj);}
+                            continue;
+                        }
                         if let Some(v) = obj.get("result") {
                             if matches!(
                                 v["state"].as_str(),

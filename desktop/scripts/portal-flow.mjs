@@ -69,7 +69,7 @@ async function save(){
   await page.locator('.tc-rail [aria-label="交易所"]').click();
   await page.locator('.tc-empty button').click();}
   stage('handoff: dialog');
-  await until(async()=>(await native('inspect')).shell[3].includes('连接交易所'));
+  await until(async()=>(await native('inspect')).shell[3].includes('连接账户'));
   if(page)assert.equal(await page.locator('.tc-dialog').count(),0);
   for(const hint of ['创建 Key','打开安全输入面板','保存到钥匙串']){
     await control('next');await sleep(350);

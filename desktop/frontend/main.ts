@@ -31,6 +31,7 @@ shellGlobals.showStartupError=(message:string,log:string)=>{
 };
 if(!document.documentElement.dataset.harnessState)shellGlobals.agentStatus('loading');
 mount(request=>invoke('trading',{request}),{
+  sources:input=>invoke('trading',{request:{portal:'sources',input}}),
   strategy:input=>invoke('trading',{request:{portal:'strategy',input}}),
   ths:action=>invoke('trading',{request:{portal:action}}),
   status:()=>invokePortal('status'), open:async()=>{await invokePortal('openBrowser')}
@@ -41,7 +42,7 @@ mount(request=>invoke('trading',{request}),{
       document.querySelector<HTMLButtonElement>('.tc-rail button[aria-label="交易所"]')!.click();
       requestAnimationFrame(()=>{
         const button=document.querySelector<HTMLButtonElement>('.tc-empty .tc-primary');
-        if(button?.textContent==='连接交易所')button.click();
+        if(button?.textContent==='连接账户')button.click();
       });
       setTimeout(()=>{
         const d=document.querySelector('.tc-dialog')?.getBoundingClientRect();

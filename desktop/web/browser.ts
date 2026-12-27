@@ -1,6 +1,6 @@
 import {mount,navigateAgent} from '../frontend/shared';
 const storage='moneyagent-session';
-const code=location.hash.slice(1);
+const portalLoginCode=location.hash.slice(1);
 history.replaceState(null,'','/');
 const portalNotice=document.getElementById('notice')!;
 const retry=portalNotice.querySelector('button')!;
@@ -54,9 +54,9 @@ async function watch(){
   }
 }
 async function boot(){
-  if(code){
+  if(portalLoginCode){
     localStorage.removeItem(storage);
-    const {token}=await (await request('login',{code})).json();
+    const {token}=await (await request('login',{code:portalLoginCode})).json();
     localStorage.setItem(storage,token);
   }
   if(!localStorage.getItem(storage))return end(false);
@@ -69,6 +69,7 @@ async function boot(){
   unmount=mount(req=>rpc('trading',req),{
     status:async()=>'ready',
     open:async()=>{await rpc('action',{name:'openBrowser'})},
+    sources:input=>rpc('action',{name:'sources',input}),
     strategy:input=>rpc('action',{name:'strategy',input}),
     ths:name=>rpc('action',{name}),
     handoff:async entry=>{await rpc('action',{name:entry.replace?'replace':'connect',entry})}
