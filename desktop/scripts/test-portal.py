@@ -58,9 +58,11 @@ def run(mode):
             assert port not in (0,3080,3090,3190)
             assert meta['workspace']==str(test/'workspace')
             time.sleep(1)
-            assert json.loads((test/'runtime/pipe-check.json').read_bytes())=={'child':True,'pty':True},'行情管道泄漏'
-            print('子进程和 PTY 未继承行情管道',flush=True)
             pids=children(process)
+            status=json.loads((test/'runtime/pipe-status.json').read_bytes())
+            print('隔离 PTY 探针',status['exitCode'],status['signal'],status['verdict'],flush=True)
+            assert json.loads((test/'runtime/pipe-check.json').read_bytes())=={'child':True,'pty':True},'行情管道隔离未通过'
+            print('子进程和 PTY 未继承行情管道',flush=True)
             assert meta['pid'] in pids and len(pids)>=(4 if mode=='busy' else 5)
             env.update(DSH_TEST_RUN=str(runs.data),DSH_TEST_APP_RUN=str(test),DSH_TEST_PIPE=str(left.fileno()))
             result=sp.run([NODE,DESKTOP/'scripts/portal-flow.mjs',mode,str(port)],env=env,

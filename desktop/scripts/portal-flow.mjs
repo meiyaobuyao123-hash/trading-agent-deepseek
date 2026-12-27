@@ -103,10 +103,18 @@ async function check(){
     await control('clock');
     const loads=status.shellLoads;
     assert.ok(loads>0);
+    let lastInvalid='';
     async function eligible(){
       const sample=await native('inspect');
       assert.deepEqual(sample.shell.slice(0,2),[960,640]);
       assert.equal((await control('status')).shellLoads,loads,'shell unexpectedly reloaded');
+      if(sample.shell[4]!=='visible'||sample.shown||!sample.shell[2].includes('新连接')){
+        const {ordered,onSpace,uncovered,shown}=sample;
+        const flags=JSON.stringify({ordered,onSpace,uncovered,shown,
+          visibility:sample.shell[4],fixture:sample.shell[2].includes('新连接')});
+        if(flags!==lastInvalid)console.log('invalid window',flags);
+        lastInvalid=flags;
+      }else lastInvalid='';
       return !sample.shown && sample.shell[4]==='visible' && sample.shell[2].includes('新连接')
         && (!page || (await page.evaluate(()=>document.visibilityState)==='visible' &&
           await page.locator('.tc-links').getByText('新连接',{exact:true}).isVisible()));
@@ -241,6 +249,7 @@ async function security(frame){
 }
 async function snapshot(key,title){
   stage('screenshot-'+key);
+  await control('show');
   await control(key);
   await page.locator('.tc-rail [aria-label="'+title+'"]').click();
   await page.evaluate(()=>document.fonts.ready);
@@ -257,6 +266,7 @@ async function snapshot(key,title){
     assert.ok(!info.shown);
     const web=await page.locator('#trading-shell > .tc-shell').innerText();
     if(key==='settings'){
+      console.log('settings fixture',info.shell[4],mac.includes('同花顺'),mac.includes('正常'));
       assert.ok(mac.includes('同花顺')&&mac.includes('正常')&&!mac.includes('SYNTHETIC_'));
       assert.equal(await page.locator('#pref-数据源 input').count(),0);
       assert.ok(web.includes('同花顺')&&web.includes('正常')&&!web.includes('SYNTHETIC_'));
@@ -305,6 +315,8 @@ async function chat(frame){
   assert.equal((await control('status')).loads,2);
   console.log('Mac found new session without reload');
   stage('chat link mac');
+  await control('show');
+  await until(async()=>(await native('inspect')).shell[4]==='visible');
   const target='https://1.1.1.1/portal-link-test';
   await control('link');
   try{

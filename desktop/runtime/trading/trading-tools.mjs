@@ -58,7 +58,7 @@ const dataQuery=client(5,6);
 const coin={type:'string',required:true,description:'币种简称，例如 BTC'};
 const definitions=[
  ['overview','概览、标记价或最新价、24 小时涨跌、成交额和持仓量',{coins:{type:'array',items:{type:'string'},required:true,description:'1 到 10 个币种简称'}}],
- ['candles','最近 30 根 K 线和已收盘指标，均线、极值和 ATR 用计价币，RSI 为 0 至 100 点，volumeRatioPct 为量比百分数',{coin,interval:{type:'string',required:true,description:'5m、15m、1h、4h 或 1d'},limit:{type:'integer',description:'计算根数 1 到 300，默认 120'}}],
+ ['candles','asOfAgeMinutes 是指标截止到查询时已过的整分钟数，说时间差时直接用这个数，空值表示没有已收盘数据。最近 30 根 K 线和已收盘指标，均线、极值和 ATR 用计价币，RSI 为 0 至 100 点，volumeRatioPct 为量比百分数',{coin,interval:{type:'string',required:true,description:'5m、15m、1h、4h 或 1d'},limit:{type:'integer',description:'计算根数 1 到 300，默认 120'}}],
  ['orderbook','买卖报价、价差 spreadPct 和三档累计深度，distancePct 为距中间价百分数',{coin}],
  ['funding','常规资金费率历史及逐日汇总，特殊结算单列。meanPct、maxPct、minPct、totalPct 为均值、最高、最低和合计，positivePct、negativePct 为正负占比，count 为次数',{coin,days:{type:'integer',description:'1 到 30 天，默认 7'}}],
 ];

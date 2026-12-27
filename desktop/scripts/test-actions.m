@@ -449,7 +449,9 @@ void portal_probe(void *s, const char *dir, const char *cmd) {
         NSArray *rect=@[@(NSMinX(frame)),@(base.bounds.size.height-NSMaxY(frame)),@(NSMaxX(frame)),@(base.bounds.size.height-NSMinY(frame))];
         [base evaluateJavaScript:@"[innerWidth,innerHeight,document.querySelector('.tc-shell').innerText,document.querySelector('.tc-dialog')?.innerText??'',document.visibilityState]"
           completionHandler:^(NSArray *values,NSError *error){
-            if(!error)saveResult(root,@"inspect.json",@{@"bounds":rect,@"shell":values,@"shown":@(!chat.hiddenOrHasHiddenAncestor),@"active":@(shell.visible&&NSApp.active)});
+            if(!error)saveResult(root,@"inspect.json",@{@"bounds":rect,@"shell":values,@"shown":@(!chat.hiddenOrHasHiddenAncestor),@"active":@(shell.visible&&NSApp.active),
+                @"onSpace":@(shell.onActiveSpace),@"ordered":@(shell.visible),
+                @"uncovered":@((shell.occlusionState&NSWindowOcclusionStateVisible)!=0)});
         }];return;
     }
     for(NSString *page in @[@"agent",@"exchanges",@"assets",@"settings"]){

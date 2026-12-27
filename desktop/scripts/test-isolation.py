@@ -37,7 +37,7 @@ def run(argv, cwd=DESKTOP, **extra):
     for line in clean.splitlines():
         if re.search('cookie|token|authorization|session id|password|secret|passphrase|credential|launchurl|authurl',line,re.I):
             continue
-        if proc.returncode and not re.search('connections.json|0x[0-9A-Fa-f]{12,}|[?&].*=',line) or re.search(r'test result:|^test .+ \.\.\. (ok|ignored)|\bpassed\b|keyboard probe|draft measurements|passing|appExited|denied|隔离|^发行|^本次|^packaged|loaded$|^negative |^unexpected ',line):
+        if proc.returncode and not re.search('connections.json|0x[0-9A-Fa-f]{12,}|[?&].*=',line) or re.search(r'test result:|^test .+ \.\.\. (ok|ignored)|\bpassed\b|primary contrast invalid |keyboard probe|draft measurements|passing|appExited|denied|隔离|^发行|^本次|^packaged|loaded$|^negative |^unexpected ',line):
             print(line[:520] if re.search(r'viewport passed|VIEWPORT_MISMATCH|HEADER_MISMATCH',line) else line[:280],flush=True)
     if proc.returncode:
         raise RuntimeError('命令退出码 '+str(proc.returncode))

@@ -26,7 +26,13 @@ if(normal.status!==0||normal.stdout!=='isolated')process.exit(65);
 const pty=createRequire(process.argv[1])('node-pty').spawn(process.execPath,['-e',checkPipe],{cwd:process.cwd(),env:{PATH:'/usr/bin:/bin'}});
 let output='';
 pty.onData(chunk=>output+=chunk);
-pty.onExit(({exitCode})=>signal('pipe-check.json',{child:true,pty:exitCode===0&&output.trim()==='isolated'}));
+pty.onExit(({exitCode,signal:exitSignal})=>{
+  const result=output.trim();
+  // Only record exit status and the known probe verdict, never terminal contents.
+  signal('pipe-status.json',{exitCode,signal:exitSignal??null,
+    verdict:result==='isolated'?'isolated':result==='inherited'?'inherited':result?'unexpected':'empty'});
+  signal('pipe-check.json',{child:true,pty:exitCode===0&&result==='isolated'});
+});
 function blocked(){signal('unexpected-egress',true);throw Error('no upstream')}
 net.Socket.prototype.connect=blocked;tls.connect=blocked;dgram.Socket.prototype.send=blocked;
 syncBuiltinESMExports();
