@@ -76,6 +76,22 @@ globalThis.fetch=async (input,init={})=>{
       result.tools=(body.tools??[]).map(tool=>tool.name).sort();
       result.received=true;
       if(phase==='fresh'&&body.tools?.length){
+        // Record lengths only. Compare compact JSON with the same list using
+        // one space after every structural comma and colon, never inside strings.
+        if(!result.contract){
+          const chars=obj=>Array.from(JSON.stringify(obj)).length;
+          const separators=obj=>{
+            if(!obj||typeof obj!=='object')return 0;
+            const values=Object.values(obj);
+            return Math.max(values.length-1,0)+(Array.isArray(obj)?0:values.length)
+              +values.reduce((n,v)=>n+separators(v),0);
+          };
+          const list=body.tools;
+          const builtin=list.filter(v=>['web_fetch','web_search','ask_user_question'].includes(v.name));
+          result.contract={count:list.length,compact:chars(list),spaced:chars(list)+separators(list),
+            builtin:chars(builtin),descriptions:list.reduce((n,t)=>n+Array.from(t.description??'').length,0),
+            schemas:list.reduce((n,t)=>n+chars(t.input_schema??null),0)};
+        }
         if(sent>0){
           const reply=body.messages.flatMap(m=>Array.isArray(m.content)?m.content:[]).find(b=>b.type==='tool_result'&&b.tool_use_id==='toolu_negative_'+sent);
           const rejected=reply&&Boolean(reply.is_error||/invalid|unknown|not found|unavailable|not available|not exist|unsupported|参数|不存在|找不到/i.test(JSON.stringify(reply.content)));
@@ -170,7 +186,7 @@ try{
     verify(result.received&&result.auth,'synthetic-auth');
     verify(result.reply,'reply');
     if(phase==='fresh')verify(result.rejections===negative.length,'negative-count');
-    if(product)verify(result.tools.join(',')===(prior&&phase==='seed'?process.env.TEST_PRIOR_TOOLS:market?'ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,draft_alert,draft_dca,draft_discard,draft_grid,draft_order,draft_recurring,draft_rule,draft_update,ht_cohort_history,ht_cohort_now,ht_coin_positions,ht_wallet,journal_add,journal_close,journal_list,market_candles,market_funding_history,market_orderbook,market_overview,sec_candles,sec_market,sec_quote,sec_search,strategy_change,strategy_pause,strategy_status,strategy_stop,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
+    if(product)verify(result.tools.join(',')===(prior&&phase==='seed'?process.env.TEST_PRIOR_TOOLS:market?'account_overview,ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,draft_alert,draft_dca,draft_discard,draft_grid,draft_order,draft_recurring,draft_rule,draft_update,ht_cohort_history,ht_cohort_now,ht_coin_positions,ht_wallet,journal_add,journal_close,journal_list,market_candles,market_funding_history,market_orderbook,market_overview,sec_candles,sec_market,sec_quote,sec_search,strategy_change,strategy_pause,strategy_status,strategy_stop,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
   }
   await sleep(1300);
   if (phase==='upgrade')verify(!existsSync(join(state,'mcp-started')),'mcp-block');

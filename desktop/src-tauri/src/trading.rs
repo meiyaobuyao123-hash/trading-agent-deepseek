@@ -68,6 +68,8 @@ impl Broker {
     }
     pub(crate) fn holdings(&self,input:&Value)->Result<Value,String>{
         if cfg!(feature="m1-test"){
+            if input["op"]=="summary"{return Ok(serde_json::json!({"state":"没有打开"}))}
+            if input["op"]=="privacy"{return Ok(serde_json::json!({"enabled":false,"securities":false}))}
             return if input["op"]=="view"{Ok(serde_json::json!({"opend":{"configured":false,"items":[]},"fund":{"items":[],"state":"未连接"}}))}else{Err("隔离测试不能连接真实服务".into())}
         }
         static NUMBER:std::sync::atomic::AtomicU64=std::sync::atomic::AtomicU64::new(0);

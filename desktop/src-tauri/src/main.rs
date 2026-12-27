@@ -194,6 +194,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     ] { command.env(key, data.join(directory)); }
     let mut market=market::Channel::attach(&mut command).map_err(|_| "无法建立行情管道")?;
     market.strategy_path=Some(data.clone());
+    market.summary=Some(app.state::<Arc<trading::Broker>>().inner().clone());
     let mut sources=market::Channel::attach_at(&mut command,Some(data.clone())).map_err(|_| "无法建立数据源管道")?;
     market.connect_quotes(&mut sources).map_err(|_|"盯盘数据通道启动失败")?;
     market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;

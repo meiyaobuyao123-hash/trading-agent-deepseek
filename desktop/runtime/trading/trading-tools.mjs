@@ -180,6 +180,12 @@ const journal=[
  ['journal_close','提前结束一条判断，按现在的价格核对。用户要求时才用。',{id:str('记录编号，来自 journal_list',must),note:str('用户补充的话')}]
 ];
 const journalTail='对错由程序核对，只转述返回的结果。';
+
+// 账户概况，第 6 段
+const account=[
+ ['account_overview','查用户在各交易所的余额、持仓和挂单。只有用户在设置里打开后才能用。分析持仓、问“我现在有什么”时用。返回写明没读到条件单时，要告诉用户可能有止损单没显示，不能说没有止损。不同币种不相加。没打开时，告诉用户在设置里打开，不要追问余额。',
+  {section:pick('默认 all',['all','balances','positions','orders'])}]
+];
 // Source evidence is created by the product, never taken from tool parameters.
 async function evidence(agent){
   const session=agent?.session;
@@ -201,19 +207,20 @@ export function apply(ctx){
   // 预设是会话的父作用域，白名单必须在会话上生效，否则会连预设工具也一起挡掉。
   const preset=scopeOf(ctx);
   if(!preset)throw Error('缺少 trading 预设作用域');
-  const allow=['ask_user_question','cn_candles','cn_dragon_tiger','cn_fundamentals','cn_limit_up','cn_news','cn_quote','cn_screen','cn_search','draft_alert','draft_dca','draft_discard','draft_grid','draft_order','draft_recurring','draft_rule','draft_update','ht_cohort_history','ht_cohort_now','ht_coin_positions','ht_wallet','journal_add','journal_close','journal_list','market_candles','market_funding_history','market_orderbook','market_overview','sec_candles','sec_market','sec_quote','sec_search','strategy_change','strategy_pause','strategy_status','strategy_stop','web_fetch','web_search'];
+  const allow=['account_overview','ask_user_question','cn_candles','cn_dragon_tiger','cn_fundamentals','cn_limit_up','cn_news','cn_quote','cn_screen','cn_search','draft_alert','draft_dca','draft_discard','draft_grid','draft_order','draft_recurring','draft_rule','draft_update','ht_cohort_history','ht_cohort_now','ht_coin_positions','ht_wallet','journal_add','journal_close','journal_list','market_candles','market_funding_history','market_orderbook','market_overview','sec_candles','sec_market','sec_quote','sec_search','strategy_change','strategy_pause','strategy_status','strategy_stop','web_fetch','web_search'];
   ctx.on('agent/created',({agent})=>{
     if(!scopeChainOf(agent).includes(preset))return;
     // 销毁时由会话自身的 effect 清理。
     agent.ctx.tools.restrict({allow});
   },{global:true});
-  for(const [tools,tail] of [[drafts,draftTail],[strategies,strategiesTail],[chain,chainTail],[sec,secTail],[journal,journalTail]])for(const [name,desc,parameters] of tools){
+  for(const [tools,tail] of [[drafts,draftTail],[strategies,strategiesTail],[chain,chainTail],[sec,secTail],[journal,journalTail],[account,""]])for(const [name,desc,parameters] of tools){
     const tool=defineTool({
       name,host:'independent',description:desc+tail,parameters,timeoutMs:111000,
       isConcurrencySafe:()=>false,
       output:{schema:{type:'object',additionalProperties:true,properties:{}},render:(_,value)=>[{type:'text',text:JSON.stringify(value)}]},
       execute:async(args,exec)=>{
         if(name.startsWith('ht_')||name.startsWith('sec_'))return dataQuery(name,args,exec.signal);
+        if(name==='account_overview')return query(name,args,exec.signal);
         const origin=await evidence(exec.agent);
         if(!origin)return {ok:false,state:'无法核对来源',next:'请在当前会话重试'};
         const v=await query(name,{args,...origin},exec.signal);

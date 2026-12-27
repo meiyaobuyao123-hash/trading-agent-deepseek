@@ -16,6 +16,7 @@ use std::{
 };
 type Pending = Arc<Mutex<std::collections::HashMap<u64,std::sync::mpsc::Sender<Value>>>>;
 pub struct Channel {
+    pub summary: Option<Arc<crate::trading::Broker>>,
     pub strategy_path: Option<PathBuf>,
     quotes: Option<(PipeReader,PipeWriter)>,
     pending: Pending,
@@ -37,7 +38,7 @@ fn wire(
     // including when the OS happened to assign one of them 3 or 4.
     // Reserve high numbers in the parent so the second pair survives the first dup2.
     fn high(fd: i32) -> io::Result<OwnedFd> {
-        let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 12) };
+        let copy = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 16) };
         if copy < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -70,7 +71,7 @@ impl Channel {
         )?;
         Ok(Self {
             target,
-            strategy_path:None, quotes:None, pending:Default::default(), seq:0,
+            summary:None, strategy_path:None, quotes:None, pending:Default::default(), seq:0,
             status: Arc::new(Mutex::new(json!({"state":"checking"}))),
             reader,
             writer,
@@ -176,6 +177,28 @@ impl Channel {
             self.writer.try_clone()?,
         )?;
         if let Some((r,w))=&self.quotes{wire(&mut command,9,r.try_clone()?,w.try_clone()?)?;command.env("MONEYAGENT_QUOTES","1");}
+        // Only the strategy process receives these ends. The request can select
+        // one public summary projection, never a method, account, endpoint or grant.
+        if let Some(broker)=self.summary.clone(){
+            let (reader,mut answer)=io::pipe()?;
+            let (queries,writer)=io::pipe()?;
+            wire(&mut command,11,reader,writer)?;
+            command.env("MONEYAGENT_SUMMARY","1");
+            thread::spawn(move||{
+                use std::io::Read;
+                let mut lines=BufReader::new(queries);
+                loop{
+                    let mut msg=String::new();
+                    if !matches!(lines.by_ref().take(512).read_line(&mut msg),Ok(1..=511))||!msg.ends_with('\n'){break}
+                    let Ok(v)=serde_json::from_str::<Value>(&msg) else {continue};
+                    let Some(id)=v["id"].as_str() else {continue};
+                    if !v.as_object().is_some_and(|o|o.len()==2)||id.len()!=36||!id.bytes().all(|c|c==b'-'||c.is_ascii_hexdigit()){continue}
+                    if !matches!(v["section"].as_str(),Some("all"|"balances"|"positions"|"orders")){continue}
+                    let value=broker.holdings(&json!({"op":"summary","section":v["section"]})).unwrap_or_else(|_|json!({"state":"摘要暂不可用"}));
+                    if writeln!(&mut answer,"{}",json!({"id":id,"value":value})).is_err(){break}
+                }
+            });
+        }
         let mut child = command.spawn()?;
         if self.strategy_path.is_some(){
             self.pending=Default::default();

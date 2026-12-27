@@ -336,6 +336,8 @@ pub fn source_action(app:&AppHandle,input:&Value,browser:bool)->Result<Value,Str
     if browser && !matches!(op,"view"|"status"){return Err(bad())}
     let port=||input["port"].as_u64().is_some_and(|v|(1024..=65535).contains(&v));
     let valid=match op{
+        "share"=>!browser&&obj.len()==4&&input["approved"]==true&&input["enabled"].is_boolean()&&input["securities"].is_boolean(),
+        "privacy"=>!browser&&obj.len()==1,
         "view"|"status"|"htPrompt"|"htRemove"|"quotesOff"|"refresh"|"fundOff"|"scan"|"accept"|"cancelScan"|"poll"|"cancelInspect"|"opendOff"=>obj.len()==1,
         "quotesConnect"|"inspect"=>obj.len()==2&&port(),
         "save"=>obj.len()==3&&port()&&input["selected"].as_array().is_some_and(|a|(1..=8).contains(&a.len())&&a.iter().all(|v|v.as_str().is_some_and(|s|s.len()==24&&s.bytes().all(|c|c.is_ascii_hexdigit())))),

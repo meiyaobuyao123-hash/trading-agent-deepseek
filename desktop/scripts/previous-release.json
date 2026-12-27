@@ -1,5 +1,5 @@
 {
-  "version": "0.7.0",
+  "version": "0.8.0",
   "tools": [
     "ask_user_question",
     "cn_candles",
@@ -22,6 +22,9 @@
     "ht_cohort_now",
     "ht_coin_positions",
     "ht_wallet",
+    "journal_add",
+    "journal_close",
+    "journal_list",
     "market_candles",
     "market_funding_history",
     "market_orderbook",
