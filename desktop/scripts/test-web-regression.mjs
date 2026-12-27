@@ -41,7 +41,7 @@ export const config={...original,services,specs:[${JSON.stringify(spec)}]};
 await new Promise(resolve=>reservation.close(resolve));
 const child = spawn(process.execPath, [path.join(shared, 'node_modules/@wdio/cli/bin/wdio.js'), 'run', config], {
   cwd: root,
-  env: { DSH_UI_SEPARATE_TARGET:process.env.DSH_UI_SEPARATE_TARGET, DSH_TEST_OWNER:process.env.DSH_TEST_OWNER, DSH_TEST_APP_RUN:process.env.DSH_TEST_APP_RUN, DSH_TEST_RUN:process.env.DSH_TEST_RUN, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', TMPDIR: process.env.TMPDIR ?? '/tmp' },
+  env: { DSH_UI_REVIEW:process.env.DSH_UI_REVIEW, DSH_UI_SEPARATE_TARGET:process.env.DSH_UI_SEPARATE_TARGET, DSH_TEST_OWNER:process.env.DSH_TEST_OWNER, DSH_TEST_APP_RUN:process.env.DSH_TEST_APP_RUN, DSH_TEST_RUN:process.env.DSH_TEST_RUN, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: 'en_US.UTF-8', TMPDIR: process.env.TMPDIR ?? '/tmp' },
   stdio: 'inherit',
 });
 child.once('exit', async code => {

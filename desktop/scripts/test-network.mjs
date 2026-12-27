@@ -1,6 +1,7 @@
 // Uses only synthetic servers created here, plus https://example.com/.
 // No model, Keychain, existing Harness port or user data is accessed.
 import { createServer } from 'node:http';
+import {createServer as tcpServer} from 'node:net';
 import { build } from 'esbuild';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
@@ -35,7 +36,7 @@ catch(error){console.log(JSON.stringify({ok:false,code:error.code??error.name}))
 finally{await agent.close();}
 `;
 const probe = path.join(root, 'probe.mjs');
-await build({ stdin: { contents: source, resolveDir: path.resolve('runtime'), sourcefile: 'network-probe.mjs' }, outfile: probe, bundle: true, platform: 'node', format: 'esm', target: 'node24', banner: { js: "import{createRequire as __createRequire}from'node:module';const require=__createRequire(import.meta.url);" } });
+await build({ stdin: { contents: source, resolveDir: path.resolve('.build/resources/harness'), sourcefile: 'network-probe.mjs' }, outfile: probe, bundle: true, platform: 'node', format: 'esm', target: 'node24', banner: { js: "import{createRequire as __createRequire}from'node:module';const require=__createRequire(import.meta.url);" } });
 const profiles = [
   { label: 'deepseek', file: path.join(root, 'deepseek.sb'), data: fixture.data },
   { label: 'claude', file: claudeProfile, data: claudeData },
@@ -62,6 +63,16 @@ const report = { noKey: true, modelRequests: 0, publicTestAddress: 'https://exam
 try {
   const v4 = await listen('127.0.0.1'); const v6 = await listen('::1');
   for (const profile of deepseekOnly ? profiles.slice(0,1) : profiles) {
+    // 2C-9. Transport-only mock: no OpenD, credentials, or application protocol needed.
+    let contacts=0;
+    const mock=tcpServer(socket=>{contacts++;socket.end('mock');});
+    try{
+      await new Promise((ok,fail)=>{mock.once('error',fail);mock.listen(0,'127.0.0.1',ok)});
+      const connect="const c=require('node:net').connect("+mock.address().port+",'127.0.0.1');c.on('data',d=>process.stdout.write(d));c.on('error',e=>{process.exitCode=e.code==='EPERM'||e.code==='EACCES'?77:78})";
+      const direct=await run(fixture.node,['-e',connect],profile.data);
+      const denied=await run('/usr/bin/sandbox-exec',['-f',profile.file,fixture.node,'-e',connect],profile.data);
+      report.cases.push({product:profile.label,test:'2C-9-opend',pass:direct.code===0&&direct.stdout==='mock'&&denied.code===77&&contacts===1})
+    }finally{mock.close()}
     const directory = path.join(profile.data, 'workspace/probe'); await mkdir(directory, { recursive: true });
     // Bundled upstream attribution reads ../package.json. Supply synthetic
     // metadata inside the allowed fixture workspace, without changing a package.
@@ -98,4 +109,4 @@ try {
   await writeFile(path.join(root, 'report.json'), JSON.stringify(report, null, 2) + '\n');
 }
 console.log(JSON.stringify(report, null, 2));
-if (report.cases.length !== (deepseekOnly ? 6 : 12) || report.cases.some(row => !row.pass) || report.grammar.some(row => !row.rejected)) process.exitCode = 1;
+if (report.cases.length !== (deepseekOnly ? 7 : 14) || report.cases.some(row => !row.pass) || report.grammar.some(row => !row.rejected)) process.exitCode = 1;

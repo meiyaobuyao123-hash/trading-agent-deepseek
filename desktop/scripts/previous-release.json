@@ -1,6 +1,7 @@
 {
-  "version": "0.8.0",
+  "version": "0.9.0",
   "tools": [
+    "account_overview",
     "ask_user_question",
     "cn_candles",
     "cn_dragon_tiger",

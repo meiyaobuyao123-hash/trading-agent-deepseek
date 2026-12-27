@@ -1,4 +1,12 @@
-# MoneyAgent 0.4.0
+# MoneyAgent 0.10.0
+
+本分支为待审候选包。保留已安装版本，审查通过且用户明确要求安装后才能执行换版操作。0.9.0 不再单独安装。
+
+## 兼容性与回退
+
+客户端与本机网页使用同一套 Harness。新框架变更工作区存储和会话格式，切勿用旧应用直接打开新数据。安装前 `scripts/deployment.py` 校验安装盘指纹和应用版本，正常退出后在相邻目录完整备份数据，并逐项核对。退回时使用脚本输出的编号保留新版数据、恢复备份与旧应用。升级后产生的会话不会自动合入旧版。请参阅 [兼容与退回](../docs/decisions/0017-harness-040.md)。
+
+若提示凭据服务启动失败，请先确认数据有备份，并检查凭据文件的持有人、格式和权限。仅文件所有者可读写。必要时从自己的可信备份恢复，不向他人发送其内容。
 
 ## 查询同花顺行情
 
@@ -14,7 +22,7 @@
 
 行情时刻附带 Mac 本机时区偏移，资金费率按 UTC 日期分组。带 Pct 后缀的值已经是百分数，例如 -1.173 表示 -1.173%。币安批量概览最多四个请求同时在途，单个币种失败时会列出未取得的币种。结算周期核对结果保存一小时。
 
-交易会话从预设继承指定的十五个工具。外链允许域名解析到代理的虚拟 IPv4 地址，直接输入 198.18.0.0/15 中的地址仍被拒绝。被拦截或提交默认浏览器失败时，聊天区会短暂显示原因。详见 [ADR 0015](../docs/decisions/0015-session-tools-and-links.md)。
+交易会话从预设继承指定的 39 个工具。外链允许域名解析到代理的虚拟 IPv4 地址，直接输入 198.18.0.0/15 中的地址仍被拒绝。被拦截或提交默认浏览器失败时，聊天区会短暂显示原因。详见 [ADR 0015](../docs/decisions/0015-session-tools-and-links.md)。
 
 ## 在本机浏览器打开
 
@@ -31,7 +39,7 @@
 个人交易研究助手，基于 DeepSeek Harness。应用标识保持 `com.wenruiwei.tradingagent.deepseek`，测试版 `MoneyAgent Test` 沿用独立的 .test 标识。
 当前壳层固定浅色。新图标和名称通过打包配置、官方槽位和语言扩展实现。独立部署的 3080 网页未改动。内页浏览器标题和服务就绪检查仍用 DeepSeek Harness。
 
-从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.4.0_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。构建命令不会自动安装。不要同时启动两个版本，勿删除数据目录或钥匙串。
+从本目录执行 `./scripts/build-mac.sh`，生成 `target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app` 及 `dist/MoneyAgent_0.10.0_aarch64.dmg`。保留 0.2.0 和任务 1.5 对照包。构建命令不会自动安装。不要同时启动两个版本，勿删除数据目录或钥匙串。
 
 品牌复核按顺序运行 `python3 -B scripts/check-brand.py`、`python3 -B scripts/test-brand.py --brand`、`python3 -B scripts/test-isolation.py` 和 `python3 -B scripts/test-upgrade.py`。须先构建独立 m1-test 包和合成助手。本轮使用 `DSH_UI_SEPARATE_TARGET=1` 和 `target/ui-review`。旧版 `--baseline` 只能在保留改名前的隔离测试包和相配的合成助手时运行，切勿替换为正式版。
 
@@ -41,7 +49,7 @@
 
 先确认没有系统授权对话框占据前台、正式版已退出，再运行 `python3 -B -u scripts/test-upgrade.py quit close`。两条窗口检查通过后，使用同一次编译的合成探针在旧路径创建本轮随机项、新路径禁止交互地读取，再从旧路径清理。三个状态均应为 0，隔离-10 应为“一致”。若读取失败，记录状态并停下。测试从不要求授权访问已有条目。
 
-当前客户端单独使用 Harness 0.3.0-rc.4、Node 24.24.0 和 trading 预设。新会话有澄清问题、搜索、读网页、行情概览、K 线、盘口、资金费率和八个同花顺工具。没有交易执行工具。构建与隔离验收见下文和 [ADR 0010](../docs/decisions/0010-trading-profile.md)。旧 3080 部署保持独立，以下早期版本记录不代表当前验收步骤。
+当前客户端单独使用 Harness 0.4.0-rc.1、Node 24.24.0 和 trading 预设。新会话有澄清问题、搜索、读网页、行情概览、K 线、盘口、资金费率和八个同花顺工具。另有 24 个只读查询、草稿、模拟策略和判断记录等工具。不能真实下单。构建与隔离验收见下文和 [ADR 0010](../docs/decisions/0010-trading-profile.md)。旧 3080 部署保持独立，以下早期版本记录不代表当前验收步骤。
 
 # 0.2.0新增：独立导航和只读资产
 
@@ -76,7 +84,7 @@
 bash scripts/build-mac.sh
 ```
 
-构建时需要网络。脚本依次校验官方 Node `24.24.0 darwin-arm64` 的 SHA-256、按锁文件安装 `@deepseek-ai/dsh@0.3.0-rc.4` 与 Tauri CLI、实际启动 PTY 测试程序检查原生模块兼容性、构建 `.app`，最后使用系统 `hdiutil` 生成压缩 `.dmg`。首次准备后续构建所需的下载和编译缓存均在本目录 `.build/` 与 `target/` 内。
+构建时需要网络。脚本依次校验官方 Node `24.24.0 darwin-arm64` 的 SHA-256、按锁文件安装 `@deepseek-ai/dsh@0.4.0-rc.1` 与 Tauri CLI、实际启动 PTY 测试程序检查原生模块兼容性、构建 `.app`，最后使用系统 `hdiutil` 生成压缩 `.dmg`。首次准备后续构建所需的下载和编译缓存均在本目录 `.build/` 与 `target/` 内。
 
 产物：
 

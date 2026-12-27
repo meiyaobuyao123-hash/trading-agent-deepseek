@@ -70,6 +70,11 @@ def run(mode):
             assert process.wait(timeout=20)==0,'退出失败'
             assert not (test/'runtime/unexpected-egress').exists(),'拒绝外发'
             assert result.returncode==0,'流程未通过'
+            assert not any(p.is_file() and 'session-search' in p.parts for p in test.rglob('*')), '会话搜索索引落盘'
+            if mode=='all':
+                routes=json.loads((test/'runtime/synthetic-routes.json').read_bytes())
+                assert set(routes)=={'chat','title','models'} and routes['chat']>=2
+                print('合成出口计数',routes,flush=True)
             if mode=='all':
                 out=DESKTOP/'.build/portal-proof'
                 out.mkdir(exist_ok=True)

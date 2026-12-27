@@ -5,7 +5,10 @@ import {build} from 'esbuild';import {copyFile} from 'node:fs/promises';import {
 const require=createRequire(import.meta.url),test=process.argv.includes('--m1-test');
 const pinned=join(process.cwd(),'.build/resources/trading/pinned');
 const alias={'@trading-agent/trading-core/ui':join(pinned,'ui.js')};
-await build({alias,entryPoints:['frontend/main.ts'],outfile:'frontend/app.js',bundle:true,format:'esm',platform:'browser',target:'es2023',define:{__M1_TEST__:test?'true':'false'}});
+const entry=test&&process.env.DSH_UI_REVIEW==='1'
+ ? {stdin:{contents:"import './frontend/main.ts';import '../../trading-core/scripts/acceptance/scenes.mjs';",resolveDir:process.cwd()}}
+ : {entryPoints:['frontend/main.ts']};
+await build({alias,...entry,outfile:'frontend/app.js',bundle:true,format:'esm',platform:'browser',target:'es2023',define:{__M1_TEST__:test?'true':'false'}});
 const web='.build/resources/web';
 await mkdir(join(web,'fonts'),{recursive:true});
 await build({alias,entryPoints:['web/browser.ts'],outfile:join(web,'browser.js'),bundle:true,format:'esm',platform:'browser',target:'es2023'});

@@ -55,7 +55,7 @@ packages = bundle/'node_modules/@deepseek-ai'
 watch = ['dsh-computer-use','dsh-cua','dsh-cua-macos','dsh-client-remote-connection',
          'dsh-plugin-recommendations','dsh-creation-recommendations','dsh-mcp-manager',
          'dsh-terminal-panel','dsh-deepseek-chat-import','dsh-session-log-deepseek',
-         'dsh-session-telemetry-otel']
+         'dsh-session-telemetry-otel','dsh-client-product-analytics','dsh-host-product-telemetry-otel']
 for name in ['dsh',*watch]:
     assert json.loads((packages/name/'package.json').read_bytes())['version']==HARNESS_VERSION
 assert (packages/'libreoffice-kit-darwin-arm64/program').is_dir()
@@ -205,4 +205,32 @@ finally:
             assert s.connect_ex(('127.0.0.1',port))!=0
     print('本次独立进程已退出，端口已释放',flush=True)
 
+def credential_failures():
+    for case, content, mode in [('bad-document', b'bad: [', 0o600),
+                                ('bad-mode', b'version: 1\n', 0o644)]:
+        work=data/'tmp'/case
+        work.mkdir(mode=0o700)
+        e={'PATH':env['PATH'], 'LANG':env['LANG'], 'DSH_DESKTOP_LAUNCH_ID':uuid.uuid4().hex}
+        for k in ('DSH_HOME','DSH_AGENTS_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_DATA_HOME',
+                  'XDG_STATE_HOME','TMPDIR','COREPACK_HOME','npm_config_cache'):
+            p=work/Path(env[k]).name
+            p.mkdir(mode=0o700,exist_ok=True)
+            e[k]=str(p)
+        (work/'workspace').mkdir(mode=0o700)
+        desc=work/'launch.json'
+        e['DSH_DESKTOP_DESCRIPTOR']=str(desc)
+        target=Path(e['DSH_HOME'])/'.credentials.yaml'
+        with target.open('xb') as synthetic:
+            synthetic.write(content)
+        target.chmod(mode)
+        original=target.stat()
+        run=subprocess.run(['/usr/bin/sandbox-exec','-f',str(fixture/'packaged.sb'),node,entry],
+            cwd=work/'workspace', env=e, timeout=45, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        assert run.returncode==78 and not desc.exists(),(case,run.returncode)
+        assert target.stat().st_mtime_ns==original.st_mtime_ns and target.stat().st_mode==original.st_mode
+        assert target.read_bytes()==content
+        print('synthetic credentials rejected without mutation',case,flush=True)
+
 negative_control()
+credential_failures()

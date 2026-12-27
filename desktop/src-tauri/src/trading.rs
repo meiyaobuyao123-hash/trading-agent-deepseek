@@ -427,7 +427,7 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
         for name in HARNESS_DATA_DIRECTORIES { fs::create_dir_all(data.join(name)).unwrap(); }
         let spec: Value = serde_json::from_str(&fs::read_to_string(desktop.join("runtime/node-version.json")).unwrap()).unwrap();
         let node = desktop.join(format!(".build/node-v{}-darwin-arm64/bin/node", spec["version"].as_str().unwrap())).canonicalize().unwrap();
-        let resources = desktop.join("runtime").canonicalize().unwrap();
+        let resources = desktop.join(".build/resources/harness").canonicalize().unwrap();
         let home = PathBuf::from(std::env::var("HOME").unwrap());
         let text = profile(&data, &home, &node, &resources);
         fs::write(root.join("deepseek.sb"), &text).unwrap();
@@ -450,6 +450,9 @@ console.log(JSON.stringify({insideVisible:fs.existsSync(inside),insideReadable:f
             let app=desktop.join("dist").join(version).join("MoneyAgent.app/Contents/Resources/runtime").canonicalize().unwrap();
             let prior_policy=profile(&isolated, &home, &app.join("node/bin/node"), &app.join("harness"));
             fs::write(root.join("prior.sb"), prior_policy).unwrap();
+            let old41 = desktop.join("dist/0.4.1/MoneyAgent.app/Contents/Resources/runtime").canonicalize().unwrap();
+            let policy=profile(&isolated, &home, &old41.join("node/bin/node"), &old41.join("harness"));
+            fs::write(root.join("v041.sb"), policy).unwrap();
         }
         fs::write(root.join("fixture.json"), serde_json::to_vec_pretty(&serde_json::json!({"data":data,"node":node,"resources":resources})).unwrap()).unwrap();
     }

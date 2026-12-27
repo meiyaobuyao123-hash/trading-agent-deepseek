@@ -39,11 +39,22 @@ net.Socket.prototype.connect=blocked;tls.connect=blocked;dgram.Socket.prototype.
 syncBuiltinESMExports();
 process.env.DEEPSEEK_API_KEY='offline-only-portal-no-value';
 const model='deepseek-v4-pro',answer='双端同步验收通过';
+const routes={chat:0,title:0,models:0};
+function track(kind){
+  routes[kind]++;
+  signal('synthetic-routes.json',routes);
+}
 globalThis.fetch=async(input,init={})=>{
   const url=new URL(input.url??input);
+  if(url.origin!=='https://api.deepseek.com')return blocked();
   if(url.pathname.endsWith('/messages')){
     const body=JSON.parse(init.body);
-    if(body.tools?.length)signal('roster.json',body.tools.map(t=>t.name).sort());
+    if(Object.keys(body).some(k=>/session[_-]?log|telemetry|otel|traces/i.test(k)))return blocked();
+    if(body.tools?.length){
+      track('chat');
+      signal('roster.json',body.tools.map(t=>t.name).sort());
+    }else if(JSON.stringify(body.system).includes('Create a concise title'))track('title');
+    else return blocked();
     // A resumed session includes earlier answers. Only validate this user turn.
     const turns=body.messages;
     const prompt=turns.findLastIndex(m=>m.role==='user'&&JSON.stringify(m.content).match(/客户端行情验收|双端同步验收/));
@@ -59,7 +70,7 @@ globalThis.fetch=async(input,init={})=>{
       const custom=body.tools.filter(t=>!['web_fetch','web_search','ask_user_question'].includes(t.name));
       const clean=!/(?:[?&](?:token|auth|access_token)=|authorization:\s*bearer|cookie:|0x[a-f\d]{40}\b|sk-[a-z0-9_-]{16,}|offline-only-portal-no-value)/i.test(JSON.stringify(body));
       const framework=!/你叫 MoneyAgent|先用行情工具。工具失败|个人交易研究助手|用户要求方向性判断时/.test(system);
-      signal(desktop?'audit-mac.json':'audit-web.json',{tools:digest(tools),system:digest(system),chars:Array.from(tools).length,
+      signal(desktop?'audit-mac.json':'audit-web.json',{tools:digest(tools),system:digest(system),systemChars:[...(typeof body.system==='string'?body.system:body.system.map(b=>b.text).join(''))].length,chars:Array.from(tools).length,
         declared:custom.every(t=>described(t.input_schema)&&t.description?.trim()),clean,framework});
     }
     const hasPublic=transcript.includes('tool_result')&&transcript.includes('hyperliquid')&&transcript.includes('change24hPct');
@@ -87,6 +98,6 @@ globalThis.fetch=async(input,init={})=>{
     return new Response(events.map(e=>'event: '+e.type+'\ndata: '+JSON.stringify(e)+'\n\n').join(''),
       {headers:{'content-type':'text/event-stream'}});
   }
-  if(/\/models\/?$/.test(url.pathname))return Response.json({object:'list',data:[{id:model,type:'model',object:'model',display_name:model,api_capabilities:{anthropic_messages:{}},context_window:1048576,max_output_tokens:8192}]});
+  if(/\/models\/?$/.test(url.pathname))return track('models'),Response.json({object:'list',data:[{id:model,type:'model',object:'model',display_name:model,api_capabilities:{anthropic_messages:{}},context_window:1048576,max_output_tokens:8192}]});
   return blocked();
 };

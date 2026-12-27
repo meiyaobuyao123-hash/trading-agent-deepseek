@@ -47,7 +47,24 @@ export function brandProbe({send,query,clickLabel,labels,root,origin,mode}) {
     const at=layout.nodeIndex.findIndex((v,i)=>snapshot.strings[layout.text[i]]===title &&
       layout.bounds[i][1]>80)
     check(at>=0,'hero-title')
-    const line=nodes.parentIndex[nodes.parentIndex[nodes.parentIndex[layout.nodeIndex[at]]]]
+    // 0.4 adds a headline slot. Find the common row of the text and
+    // the official 34 px mark slot independently of extra inline spans.
+    const ancestors=i=>{
+      const path=[]
+      for(;i>0;i=nodes.parentIndex[i])path.push(i)
+      return path
+    }
+    let line=nodes.parentIndex[nodes.parentIndex[nodes.parentIndex[layout.nodeIndex[at]]]]
+    if(money){
+      const mark=layout.nodeIndex.find(v=>{
+        const keys=(nodes.attributes[v]??[]).map(k=>snapshot.strings[k])
+        return keys.includes('data-brand')&&keys[keys.indexOf('data-brand')+1]==='moneyagent'&&
+          keys.includes('width')&&keys[keys.indexOf('width')+1]==='34'
+      })
+      check(mark!=null,'hero-mark')
+      const parents=new Set(ancestors(mark))
+      line=ancestors(layout.nodeIndex[at]).find(v=>parents.has(v))
+    }
     const row=layout.bounds[layout.nodeIndex.indexOf(line)]
     check(row?.[3]>0,'hero-line')
     return {toggle,list,input,headlineHeight:row[3]}
@@ -87,6 +104,7 @@ export function brandProbe({send,query,clickLabel,labels,root,origin,mode}) {
       }
       if(!(await query('[data-sidebar-scrollport]')).length)await click('[data-sidebar-toggle]')
       metrics.layout=await measure()
+      console.log('brand geometry',Object.values(metrics.layout).flat().join(','))
       const t=await labels()
       if(money) {
         // 0.2.2 control, measured on the same Chrome build and 1368x764 page.

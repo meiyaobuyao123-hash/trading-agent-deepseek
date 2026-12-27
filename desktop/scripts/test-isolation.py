@@ -37,7 +37,7 @@ def run(argv, cwd=DESKTOP, **extra):
     for line in clean.splitlines():
         if re.search('cookie|token|authorization|session id|password|secret|passphrase|credential|launchurl|authurl',line,re.I):
             continue
-        if proc.returncode and not re.search('connections.json|0x[0-9A-Fa-f]{12,}|[?&].*=',line) or re.search(r'test result:|^test .+ \.\.\. (ok|ignored)|\bpassed\b|primary contrast invalid |keyboard probe|draft measurements|passing|appExited|denied|隔离|^发行|^本次|^packaged|loaded$|^negative |^unexpected ',line):
+        if proc.returncode and not re.search('connections.json|0x[0-9A-Fa-f]{12,}|[?&].*=',line) or re.search(r'test result:|^test .+ \.\.\. (ok|ignored)|\bpassed\b|primary contrast invalid |keyboard probe|draft measurements|passing|appExited|denied|隔离|^发行|^本次|^packaged|loaded$|isolated native review|^negative |^unexpected ',line):
             print(line[:520] if re.search(r'viewport passed|VIEWPORT_MISMATCH|HEADER_MISMATCH',line) else line[:280],flush=True)
     if proc.returncode:
         raise RuntimeError('命令退出码 '+str(proc.returncode))
@@ -135,7 +135,7 @@ def security(runs):
 
 def window_regression(runs):
     try:
-        run([NODE,'scripts/test-web-regression.mjs'])
+        run([NODE,'scripts/test-web-regression.mjs'], DSH_UI_REVIEW='1' if os.environ.get('DSH_UI_REVIEW')=='1' else '0')
     except RuntimeError:
         # Only a deferred, ordinary UI failure may continue to the independent scan.
         # An isolation or geometry failure must stop after the process check.
@@ -213,6 +213,19 @@ def export_ui(runs,partial=False):
             assert p.resolve()==p and p.is_file() and p.stat().st_size<5000000
             (dest/'proof').mkdir(exist_ok=True)
             shutil.copyfile(p,dest/'proof'/name)
+        if not partial:
+            strategy=src.parent/'strategy'
+            manifest=strategy/'screens.json'
+            assert manifest.resolve()==manifest and manifest.is_file()
+            screens=json.loads(manifest.read_bytes())
+            assert len(screens)==62
+            (dest/'strategy').mkdir(mode=0o700)
+            for stem in screens:
+                assert re.fullmatch(r'[\w-]+-(960|1440)',stem)
+                p=strategy/(stem+'.png')
+                assert p.resolve()==p and p.is_file() and p.stat().st_size<5000000
+                shutil.copyfile(p,dest/'strategy'/p.name)
+            shutil.copyfile(manifest,dest/'strategy'/manifest.name)
         print('仅导出本轮合成截图',dest.name,len(actual),flush=True)
 
 

@@ -58,7 +58,9 @@ try {
     throw new Error('应用工作区或官方工作区服务不符合预期');
   }
   const workspace = await registry.initializeDefault(async () => workspaceDirectory);
-  if (!workspace || resolve(workspace.path) !== workspaceDirectory) {
+  const mainDirectory = workspace?.defaultEnvironmentId &&
+    await registry.environments.mainDirectory(workspace.defaultEnvironmentId);
+  if (!mainDirectory || resolve(mainDirectory) !== workspaceDirectory) {
     // 不自动访问、迁移或覆盖旧登记的目录；异常数据必须人工处理。
     throw new Error('默认工作区不是应用数据目录下的 workspace，请先处理客户端自身的旧测试数据');
   }
@@ -88,19 +90,24 @@ try {
     launchUrl: page.href,
     node: process.execPath,
     nodeVersion: process.version,
-    workspace: workspace.path,
+    workspace: mainDirectory,
     defaultWorkspaceId: workspace.id,
   };
   const temporary = descriptor + '.tmp';
   await writeFile(temporary, JSON.stringify(payload), { mode: 0o600 });
   await rename(temporary, descriptor);
 } catch (error) {
+  // Only consult official inactive-entry metadata. Never dump the document, cause or startup logs.
+  const failures = error instanceof AggregateError ? error.errors : [error];
+  const credentialsFailed = failures.some(failure => Array.isArray(failure?.entries) &&
+    failure.entries.some(entry => entry.id === 'credentials' && entry.required === true));
   // 上游异常可能含临时地址，拒绝输出整段异常或调用栈。
-  console.error('桌面 Harness 启动失败', error instanceof Error &&
+  if (credentialsFailed) console.error('本机凭据服务启动失败，请检查文件格式和权限');
+  else console.error('桌面 Harness 启动失败', error instanceof Error &&
     /^(?:Harness |默认工作区|未加载预设|交易研究预设|无法应用交易|应用工作区)/.test(error.message)
     && !/[:/?=&\r\n]/.test(error.message) ? error.message : '请检查内置组件及预设');
   await unlink(resolve(descriptor,'..','trading-'+launchId+'.yml')).catch(()=>{});
   await unlink(descriptor).catch(() => {});
   if (lifecycle) await lifecycle.shutdown.shutdown(1);
-  process.exitCode = 1;
+  process.exitCode = credentialsFailed ? 78 : 1;
 }

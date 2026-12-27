@@ -216,6 +216,9 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
             let mut slot = state.child.lock().unwrap();
             if let Some(child) = slot.as_mut() {
                 if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+                    if status.code() == Some(78) {
+                        return Err("无法启动凭据服务。harness/.credentials.yaml 可能损坏、不可读或权限过宽。请先备份，再确认只有本人可读写（600），或从可信备份恢复该文件后重试。请勿发送文件内容。".into());
+                    }
                     return Err(format!("Harness 提前退出（{status}），日志：{}", log_path.display()));
                 }
             } else { return Ok(()); }

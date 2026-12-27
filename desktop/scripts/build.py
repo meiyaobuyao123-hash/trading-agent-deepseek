@@ -71,10 +71,15 @@ def prepare(env):
     npm = unpacked / 'lib/node_modules/npm/bin/npm-cli.js'
     env['PATH'] = str(node.parent) + os.pathsep + env['PATH']
     run([node, '--version'], env)
-    for directory in [ROOT, ROOT / 'runtime']:
+    # Use a fresh directory for each approved framework build. Never patch installed packages.
+    staged = Path(tempfile.mkdtemp(dir=BUILD,prefix='harness-ci-'))/'runtime'
+    staged.mkdir()
+    for item in ('package.json','package-lock.json'):
+        shutil.copy2(ROOT/'runtime'/item,staged/item)
+    for directory in [ROOT, staged]:
         arguments = ['ci'] if (directory / 'package-lock.json').exists() else ['install', '--save-exact']
         if directory.name == 'runtime':
-            arguments += ['--omit=dev']
+            arguments += ['--omit=dev','--ignore-scripts']
         run([node, npm, *arguments, '--no-audit', '--no-fund'], env, directory)
     run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'icon', ROOT / 'assets/icon.svg', '--output', BUILD / 'icons'], env)
     resources = BUILD / 'resources'
@@ -82,7 +87,7 @@ def prepare(env):
     if harness.exists():
         shutil.rmtree(harness)
     harness.mkdir(parents=True)
-    shutil.copytree(ROOT / 'runtime/node_modules', harness / 'node_modules', symlinks=True)
+    shutil.copytree(staged / 'node_modules', harness / 'node_modules', symlinks=True)
     for name in ['package.json', 'package-lock.json', 'desktop-entry.mjs']:
         shutil.copy2(ROOT / 'runtime' / name, harness / name)
     shutil.copytree(ROOT / 'runtime/trading', harness / 'trading')
@@ -146,7 +151,15 @@ def main():
     if arguments.check_only:
         parity(resources)
         return
+    lock=json.loads((ROOT/'runtime/package-lock.json').read_bytes())['packages']
+    package=lock['node_modules/@deepseek-ai/dsh']
+    if (lock['']['dependencies']['@deepseek-ai/dsh'] != '0.4.0-rc.1' or package['version']!='0.4.0-rc.1'
+            or package['integrity']!='sha512-Z255EeeCHrUA7b/4Wp2nR0NvlpqN/rG2Yd3Axci4/7ddnvGd/gsjLcnGjVSIEDp07eav5ZRci3g16hSOmHbJfQ=='):
+        raise SystemExit('Harness 版本或完整性不符合批准值')
     if arguments.cached:
+        for name in ['package.json','package-lock.json']:
+            if (ROOT/'runtime'/name).read_bytes()!=(resources/'harness'/name).read_bytes():
+                raise SystemExit('Harness 缓存与源码锁定不一致')
         spec=json.loads((ROOT/'runtime/node-version.json').read_bytes())
         node=BUILD/('node-v'+spec['version']+'-'+spec['platform'])/'bin/node'
         env.update(CARGO_NET_OFFLINE='true',PATH=str(node.parent)+os.pathsep+env['PATH'])

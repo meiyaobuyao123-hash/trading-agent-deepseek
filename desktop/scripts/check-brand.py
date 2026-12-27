@@ -46,19 +46,35 @@ def verify_exchange_helper(current_runtime=None):
 
 def market_inventory(path):
     previous=inventory(DESKTOP/'dist/0.2.3/MoneyAgent.app/Contents/Resources/runtime/harness')
-    new=inventory(path)
+    base=DESKTOP/'dist/0.9.0/MoneyAgent.app/Contents/Resources/runtime/harness'
+    new=inventory(base)
     old31=inventory(DESKTOP/'dist/0.3.1/MoneyAgent.app/Contents/Resources/runtime/harness')
     assert set(new)==set(old31)
     assert {k for k in old31 if old31[k]!=new[k]}=={patch,'trading/trading-tools.mjs'}
     old_patch=(DESKTOP/'dist/0.3.1/MoneyAgent.app/Contents/Resources/runtime/harness'/patch).read_text()
     import re
     assert old_patch.count('          - id: persona\n')==1
-    assert (path/patch).read_text()==re.sub(r"          - id: persona\n.*?(?=          - id: time-context)", "",old_patch,flags=re.S)
+    assert (base/patch).read_text()==re.sub(r"          - id: persona\n.*?(?=          - id: time-context)", "",old_patch,flags=re.S)
     assert len(previous)==43469
     assert set(new)==set(previous)|{'trading/trading-tools.mjs'}
     assert {k for k in previous if previous[k]!=new[k]}=={patch,'desktop-entry.mjs'}
-    for k in (patch,'desktop-entry.mjs','trading/trading-tools.mjs'):
-        assert new[k]==('file',digest(DESKTOP/'runtime'/k)),k
+    current=inventory(path)
+    locked=DESKTOP/'.build/resources/harness'
+    src=DESKTOP/'runtime'
+    # The new framework replaces the dependency tree, but only with that from the verified lock.
+    expected=inventory(locked)
+    assert current.keys()==expected.keys(),(sorted(current.keys()-expected.keys())[:3],sorted(expected.keys()-current.keys())[:3])
+    for k,v in expected.items():
+        assert current[k]==v or (v[0]=='link' and (path/k).is_file() and digest(path/k)==digest(locked/k)),k
+    own={k for k in current if not k.startswith('node_modules/')}
+    assert own=={k for k in new if not k.startswith('node_modules/')}
+    for k in own:
+        assert current[k]==('file',digest(src/k)),k
+    assert {k for k in own if current[k]!=new[k]}=={patch,'desktop-entry.mjs','package.json','package-lock.json'}
+    marker=b'- id: agent-preset-registry'
+    assert (path/patch).read_bytes()==(base/patch).read_bytes().replace(marker,b"- id: session-search-sqlite\n  config:\n    indexPath: ':memory:'\n    warmup: true\n"+marker)
+    assert json.loads((path/'node_modules/@deepseek-ai/dsh/package.json').read_bytes())['version']=='0.4.0-rc.1'
+    print('0.10.0 verified staged files',len(current),'0.9.0 tool contract and brand identical')
     print('0.2.3 Harness identical 43467, updated entry + preset, added trading-tools')
     return previous
 
@@ -94,7 +110,7 @@ def verify():
     assert 'scripts' not in json.loads((bundle/'trading/brand/package.json').read_bytes())
     info=plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
     assert info['CFBundleIdentifier']+'.test'==TEST_ID
-    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.9.0'
+    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.10.0'
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
     assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'

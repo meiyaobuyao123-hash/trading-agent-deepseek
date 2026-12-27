@@ -83,32 +83,38 @@ def model(runs, issues):
               '--', '--ignored', '--test-threads=1'], DSH_TEST_UPGRADE='1')
     boundary = checked_run(runs.data)/'network-boundary'
     base.run([NODE,DESKTOP/'scripts/brand-storage.mjs'],cwd=runs.data)
-    for migration in ('roundtrip','roundtrip22','prior'):
+    for migration in ('roundtrip','roundtrip22','prior','v041'):
         check_model(boundary,migration,issues)
 
 
 def check_model(boundary,migration,issues):
     reference=migration=='roundtrip22'
     old=DESKTOP/'dist/0.2.2-task15/DeepSeek Trading Agent.app' if reference else previous
-    prior=migration=='prior'
+    from deployment import backup, restore, inventory
+    prior=migration in ('prior','v041')
     baseline=json.loads((DESKTOP/'scripts/previous-release.json').read_bytes())
+    if migration=='v041':baseline={'version':'0.4.1','tools':["ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","market_candles","market_funding_history","market_orderbook","market_overview","web_fetch","web_search"]}
     if prior:old=DESKTOP/'dist'/baseline['version']/'MoneyAgent.app'
-    for phase in (('fresh',) if migration=='probe' else ('seed','upgrade') if prior else ('seed','upgrade') if reference else ('fresh','seed','upgrade','rollback')):
+    for phase in (('fresh',) if migration=='probe' else ('seed','upgrade','rollback') if prior else ('seed','upgrade') if reference else ('fresh','seed','upgrade','rollback')):
         new = phase in ('fresh','upgrade')
         app = RELEASE if new else old
         runtime = app/'Contents/Resources/runtime'
         node = runtime/'node/bin/node'
         entry = runtime/'harness/desktop-entry.mjs'
-        spec = 'packaged.sb' if new else 'prior.sb' if prior else ('reference.sb' if reference else 'previous.sb')
+        spec = 'packaged.sb' if new else migration+'.sb' if prior else ('reference.sb' if reference else 'previous.sb')
         sample = boundary/'packaged/tmp'/('fresh' if phase=='fresh' else migration)
         if phase in ('seed','fresh'):
             sample.mkdir(mode=0o700)
             (sample/'workspace').mkdir(mode=0o700)
         if phase=='upgrade':
-            # Duplicate only this run's seeded test state, at a stable workspace path.
-            seeded=sample.with_name(migration+'-source')
-            sample.rename(seeded)
-            shutil.copytree(seeded,sample,symlinks=True)
+            saved=backup(sample)
+            snapshot=inventory(saved)
+        if phase=='rollback':
+            assert inventory(saved)==snapshot
+            kept=restore(sample,saved)
+            assert inventory(sample)==snapshot and (kept/'state/upgrade.json').exists()
+            assert not (sample/'state/upgrade.json').exists()
+            assert inventory(saved)==snapshot
         directory(sample)
         e = {'PATH':str(node.parent)+':/usr/bin:/bin','LANG':'en_US.UTF-8'}
         for key, path in dict(DSH_HOME='harness', DSH_AGENTS_HOME='agents', XDG_CONFIG_HOME='config',
@@ -145,6 +151,14 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
             print(phase,'probe error',rc,flush=True)
             continue
         info=json.loads(summary.read_bytes())
+        print('checks',migration,phase,info.get('routes'),info.get('sidebar'),info.get('shadowed'),info.get('maintenance'),info.get('errorSite'),info.get('fail'),info.get('egress'),flush=True)
+        if 'fingerprint' in info:
+            print('request',migration,phase,info['fingerprint'],flush=True)
+        if migration=='prior':
+            if phase=='seed': original=info.get('fingerprint')
+            elif original is None or original!=info.get('fingerprint'): issues.append(phase+'-request-changed')
+        if new and any('session-search' in f.parts and f.is_file() for f in sample.rglob('*')):
+            raise RuntimeError('搜索索引落盘')
         if phase=='fresh' and info.get('contract'):
             print('Tool lengths',info['contract'],flush=True)
         if prior and not new:assert sorted(info['tools'])==baseline['tools'] and not info['uploads']

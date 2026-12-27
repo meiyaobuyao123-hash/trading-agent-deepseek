@@ -35,6 +35,12 @@ def check(source):
     assert re.findall('^      - id: (.*)$',rows['preset-trading'],re.M)==['time-context','tool-ask-user','tool-web','tool-market','compaction']
     for setting in ('search','fetch'):
         assert re.search('^          '+setting+': true$',rows['preset-trading'],re.M)
+    required = 'auxiliary-model auxiliary-model-auto-review auxiliary-model-session-title auxiliary-model-timeline-report auxiliary-model-translation client-commands input-trigger session-environment session-search-sqlite ui-code-viewer'.split()
+    for k in required:
+        assert k in rows and not re.search('^  disabled: true$',rows[k],re.M), k
+    search = rows['session-search-sqlite']
+    assert re.search(r"""^    indexPath: ['"]:memory:['"]$""",search,re.M)
+    assert re.search('^    warmup: true$',search,re.M)
     return len(paths)
 
 if __name__=='__main__':
@@ -47,7 +53,7 @@ if __name__=='__main__':
                         TMPDIR='tmp',COREPACK_HOME='cache/corepack',npm_config_cache='cache/npm').items():
         (work/key).mkdir(parents=True)
         env[var]=str(work/key)
-    root=DESKTOP/'runtime'
+    root=DESKTOP/'.build/resources/harness'
     out=subprocess.run([NODE,root/'node_modules/@deepseek-ai/dsh/lib/bin.js','--profile','web',
                         '--dump-config','--patch',root/'trading/trading.patch.yml'],
                        cwd=work,env=env,capture_output=True,timeout=35,text=True)

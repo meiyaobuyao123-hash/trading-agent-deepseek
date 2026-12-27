@@ -56,6 +56,10 @@
   disabled: true
 - id: ui-brand-official
   disabled: true
+- id: session-search-sqlite
+  config:
+    indexPath: ':memory:'
+    warmup: true
 - id: agent-preset-registry
   config:
     default: trading
