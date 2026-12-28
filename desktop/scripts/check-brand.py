@@ -70,11 +70,14 @@ def market_inventory(path):
     assert own=={k for k in new if not k.startswith('node_modules/')}
     for k in own:
         assert current[k]==('file',digest(src/k)),k
-    assert {k for k in own if current[k]!=new[k]}=={patch,'desktop-entry.mjs','package.json','package-lock.json'}
+    assert {k for k in own if current[k]!=new[k]}=={patch,'desktop-entry.mjs','package.json','package-lock.json','trading/trading-tools.mjs'}
+    actual10=inventory(DESKTOP/'dist/0.10.0/MoneyAgent.app/Contents/Resources/runtime/harness')
+    assert actual10.keys()==current.keys()
+    assert {k for k in current if current[k]!=actual10[k]}=={'trading/trading-tools.mjs'}
     marker=b'- id: agent-preset-registry'
     assert (path/patch).read_bytes()==(base/patch).read_bytes().replace(marker,b"- id: session-search-sqlite\n  config:\n    indexPath: ':memory:'\n    warmup: true\n"+marker)
     assert json.loads((path/'node_modules/@deepseek-ai/dsh/package.json').read_bytes())['version']=='0.4.0-rc.1'
-    print('0.10.0 verified staged files',len(current),'0.9.0 tool contract and brand identical')
+    print('0.11.0 verified staged files',len(current),'only trading-tools.mjs differs from 0.10.0')
     print('0.2.3 Harness identical 43467, updated entry + preset, added trading-tools')
     return previous
 
@@ -110,7 +113,7 @@ def verify():
     assert 'scripts' not in json.loads((bundle/'trading/brand/package.json').read_bytes())
     info=plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
     assert info['CFBundleIdentifier']+'.test'==TEST_ID
-    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.10.0'
+    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.11.0'
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
     assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'

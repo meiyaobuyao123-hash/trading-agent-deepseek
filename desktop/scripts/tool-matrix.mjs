@@ -28,10 +28,13 @@ const web=await pkg('dsh-tool-web');
 web.applyWebSearchTool(ctx,10,5,512,60000,()=>true);
 web.applyWebFetchTool(ctx,30000,8192);
 const expected=JSON.parse(readFileSync(new URL('./previous-release.json',import.meta.url))).tools;
-assert.deepEqual([...tools.keys()].sort(),expected);
 assert.equal(expected.length,39);
+expected.push("market_search","market_rank","market_positioning","market_options","market_session");
+expected.sort();
+assert.deepEqual([...tools.keys()].sort(),expected);
+assert.equal(expected.length,44);
 const exec={signal:AbortSignal.timeout(15000),callId:'call',agent:{session:{id:'synthetic',inheritedEventCount:0,requestContext:()=>({}),readEvents:async()=>[{type:'user/message',data:{source:{kind:'user'},content:'模拟测试'}}]}}};
-const args={symbol:'BTC',metric:'price',compare:'above',conditions:[{metric:'price',compare:'above',value:101}],action:'alert',
+const args={underlying:'BTC',symbol:'BTC',metric:'price',compare:'above',conditions:[{metric:'price',compare:'above',value:101}],action:'alert',
  draftId:'D1',strategyId:'S1',changes:{amount:20},cohortId:1,coin:'BTC',address:'0x'+'1'.repeat(40),query:'腾讯',codes:['600000.SH'],code:'600000.SH',
  direction:'long',basis:'合成判断',id:'J1',kind:'flash',coins:['BTC'],interval:'1h',questions:[{id:'q',question:'继续？'}],
  queries:['synthetic'],url:'https://example.com/'};

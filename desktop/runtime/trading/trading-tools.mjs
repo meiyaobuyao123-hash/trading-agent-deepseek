@@ -64,20 +64,33 @@ const pick=(description,values,x={})=>str(description,{enum:values,...x});
 const must={required:true};
 
 // 行情，第 1 段
-const coin=str('币种简称，例如 BTC',must);
-const source=str('默认 hyperliquid。只有用户点名币安时才用 binance。币安价格只用来参考和比较，不用于交易策略',{enum:['hyperliquid','binance']});
-const market=str('默认 perp 永续，spot 现货',{enum:['perp','spot']});
 const code=str('完整代码，例如 600519.SH',must);
 const date=str('交易日，格式 YYYY-MM-DD。不填就用最近一个交易日');
+const source=str('默认 hyperliquid。用户点名币安，或者品种只有币安有时用 binance，例如股票、ETF、外汇合约。币安价格只用来查询、比较和提醒，不用于交易策略',{enum:['hyperliquid','binance']});
+const market=str('默认 perp 永续。spot 现货，包括 bStocks 股票代币；delivery 有到期日的合约；coin_m 用币结算的合约；alpha 早期小币。perp 以外只有币安支持',{enum:['perp','spot','delivery','coin_m','alpha']});
+const coin=str('简称，例如 BTC、TSLA；也可以填 market_search 返回的 symbol，例如 TSLABUSDT',must);
+const tradfi='kind 不是 crypto 时，说清这是合约价还是代币价，不是真实股价；session 不是 regular 时，说明对应市场没有正常开盘，价格可能偏离。涨跌是最近 24 小时的，不是相对昨天收盘。';
+const kind=pick('crypto 加密货币，stock 股票和 ETF，commodity 金银原油等商品，fx 外汇，premarket 还没上市的公司。不填就全部',['crypto','stock','commodity','fx','premarket']);
+
 const crypto=[
- ['market_overview','查加密货币的现价、24 小时涨跌、成交额、持仓量和资金费率。问价格、涨跌或比价时用。价格变得快，每次问现价都重新查，不用对话里的旧结果。回答写明交易所、计价币和时间。Hyperliquid 用 USDC 计价，币安用 USDT，两家的价差不等于套利机会。单位：turnover 是计价币，openInterest 是币的数量，openInterestUSD 是美元；ratePct 是当期费率，hourlyPct 是每小时，annualizedPct 是年化。',
-  {coins:list('1 到 10 个币种简称，例如 ["BTC","ETH"]'),source,market}],
- ['market_candles','查加密货币的 K 线和指标：RSI14、EMA20、EMA50、ATR14、近 20 根高低点、量比。问走势、趋势、支撑或压力时用。指标只用已收盘的 K 线计算，结果带最近 30 根。说数据截止到现在多久时，直接用 asOfAgeMinutes，不自己算；它为空表示没有已收盘数据。',
+ ['market_search','在币安上找一个品种，返回它有哪些合约和现货、属于哪一类、现在能不能交易。问股票、ETF、黄金、原油、外汇的合约或代币，或者拿不准代码时，先用它。用户说中文名就先换成英文代码，例如特斯拉用 TSLA，黄金用 XAU；标普 500 用 SPY，纳斯达克 100 用 QQQ，说明它们是 ETF，不是指数本身。是股票还是加密货币只看返回的 kind，不按名字猜。查 A 股用 cn_search。要真实的美股、港股价格用 sec_quote。',
+  {query:str('代码或英文名，例如 TSLA、XAU、PEPE',must),kind,limit:int('1 到 20，默认 10')}],
+ ['market_overview','查现价、24 小时涨跌、成交额、持仓量和资金费率，包括加密货币、股票、ETF、商品和外汇的合约，以及股票代币。问价格、涨跌或比价时用。价格变得快，每次问现价都重新查，不用对话里的旧结果。回答写明交易所、计价币和时间。Hyperliquid 用 USDC 计价，币安多数用 USDT，两家的价差不等于套利机会。单位：turnover 是计价币，openInterest 是币的数量，openInterestUSD 是美元；ratePct 是当期费率，hourlyPct 是每小时，annualizedPct 是年化。unitMultiplier 不为 1 时，价格是这么多个币的价格。'+tradfi,
+  {coins:list('1 到 10 个简称或 symbol，例如 ["BTC","TSLA"]'),source,market}],
+ ['market_candles','查 K 线和指标：RSI14、EMA20、EMA50、ATR14、近 20 根高低点、量比。问走势、趋势、支撑或压力时用。指标只用已收盘的 K 线计算，结果带最近 30 根。说数据截止到现在多久时，直接用 asOfAgeMinutes，不自己算；它为空表示没有已收盘数据。股票和商品的合约、代币是 24 小时的 K 线，包含休市时段，和股票软件上的不一样。possibleSplit 为 true 时，说明可能有拆股，指标不可靠。'+tradfi,
   {coin,interval:str('K 线周期',{required:true,enum:['5m','15m','1h','4h','1d']}),limit:int('参与计算的根数，1 到 300，默认 120'),source,market}],
- ['market_orderbook','查加密货币的买一、卖一、价差，以及距中间价 0.1%、0.5%、1% 内的挂单量。问流动性、滑点或挂单时用。某一档 complete 为 false 时，说明这一档数据不完整。单位：quantity 是币的数量，notional 是计价币。',
+ ['market_orderbook','查买一、卖一、价差，以及距中间价 0.1%、0.5%、1% 内的挂单量。问流动性、滑点或挂单时用。某一档 complete 为 false 时，说明这一档数据不完整。单位：quantity 是数量，notional 是计价币。'+tradfi,
   {coin,source,market}],
- ['market_funding_history','查加密货币永续合约最近 1 到 30 天的资金费率：均值、最高、最低、合计、正负占比、次数和每日汇总。问持仓成本或多空情绪时用。特殊结算单独列出，dayUTC 是 UTC 日期。',
-  {coin,days:int('1 到 30 天，默认 7'),source,market}]
+ ['market_funding_history','查永续合约最近 1 到 30 天的资金费率：均值、最高、最低、合计、正负占比、次数和每日汇总。问持仓成本或多空情绪时用。特殊结算单独列出，股票合约的特殊结算多半是分红。dayUTC 是 UTC 日期。',
+  {coin,days:int('1 到 30 天，默认 7'),source,market:pick('默认 perp',['perp','coin_m'])}],
+ ['market_rank','查币安的涨幅榜、跌幅榜和成交额榜。问“今天什么涨得最多”“美股合约谁最活跃”时用。只反映币安上的合约或现货，不是整个市场，也不是推荐。',
+  {market:pick('默认 perp',['perp','spot']),kind,sort:pick('gainers 涨幅，losers 跌幅，turnover 成交额。默认 turnover',['gainers','losers','turnover']),minTurnover:num('最低 24 小时成交额，计价币。默认 1000000，去掉几乎没人交易的'),limit:int('1 到 20，默认 10')}],
+ ['market_positioning','查币安永续合约的持仓量变化、多空账户数比、主动买卖比和基差。问多空情绪、资金是不是在进场时用。多空比按账户数算，不是按金额算，不能只凭它判断涨跌。只有最近 30 天。',
+  {coin,period:pick('默认 1h',['5m','15m','1h','4h','1d']),limit:int('1 到 48，默认 24')}],
+ ['market_options','查币安期权：到期日、平值隐含波动率、看涨看跌的持仓比，以及现价附近的行权价。问波动率、市场预期波动多大时用。',
+  {underlying:str('标的，例如 BTC、ETH',must),expiry:str('到期日，格式 YYYY-MM-DD。不填就返回全部到期日的汇总')}],
+ ['market_session','查美股、港股、韩股、A 股、台股、商品和外汇现在是不是开盘时间、下次变化是什么时候。时间来自币安的时间表，用来判断股票和商品合约的价格可不可靠，不用连富途。',
+  {region:pick('不填就全部',['us','hk','kr','cn','tw','commodity','fx'])}]
 ];
 const cryptoTail='只能查询，不能下单。时间带本机时区，名称带 Pct 的都是百分数，1 表示 1%。查不到就说没拿到和原因，不用网页数字代替，也不自己换交易所。';
 const cn=[
@@ -104,8 +117,10 @@ const cnTail='只能查询，不能下单。数据来自同花顺，时间是北
 // 策略，第 2 段
 const draftMarket=pick('perp 永续，spot 现货。用户没说时不填，程序按默认处理',['perp','spot']);
 const symbol=str('币种简称，例如 BTC',must);
-const alertMarket=pick('perp 永续，spot 加密现货，cn_stock A 股，hk_stock 港股，us_stock 美股。没指明时用 perp',['perp','spot','cn_stock','hk_stock','us_stock']);
-const alertSymbol=str('币种简称如 BTC。股票用完整代码，A 股如 600519.SH，港股如 HK.00700，美股如 US.AAPL，先用搜索工具查准',must);
+const alertSource=str('只对 perp 和 spot 有效。默认 hyperliquid；品种只有币安有时用 binance，例如股票合约和 bStocks',{enum:['hyperliquid','binance']});
+const regularHoursOnly=bool('true 表示只在对应市场正常开盘时提醒，只对股票、ETF、商品和外汇有效。默认 false');
+const alertMarket=pick('perp 永续，spot 现货和 bStocks，cn_stock A 股，hk_stock 港股，us_stock 美股。没指明时用 perp',['perp','spot','cn_stock','hk_stock','us_stock']);
+const alertSymbol=str('币种简称如 BTC，币安的股票、商品合约和代币用 market_search 返回的 symbol。股票用完整代码，A 股如 600519.SH，港股如 HK.00700，美股如 US.AAPL，先用搜索工具查准',must);
 const amount=num('用户说的金额，美元。没说过就不填');
 const amountType=pick('杠杆大于 1 倍时必填：margin 指本金，position 指仓位价值。用户没说清就不填',['margin','position']);
 const leverage=int('杠杆倍数。用户没说过就不填，按 1 倍处理');
@@ -122,7 +137,7 @@ const condition={metric,compare,value,window:windowText};
 const changes={type:'object',required:true,additionalProperties:true,properties:{},description:'只写要改的字段，字段名和起草时相同，例如 {"upper":52000}'};
 const drafts=[
  ['draft_alert','起草盯盘提醒。用户说“跌到多少叫我”“帮我盯着”时用。只提醒，不下单。多个条件用 draft_rule。',
-  {market:alertMarket,symbol:alertSymbol,...condition,repeat:bool('true 表示重复提醒，默认只提醒一次'),expiresAt}],
+  {market:alertMarket,symbol:alertSymbol,source:alertSource,regularHoursOnly,...condition,repeat:bool('true 表示重复提醒，默认只提醒一次'),expiresAt}],
  ['draft_order','起草一次买卖。单笔买卖、止盈止损、移动止损、按时间分批都用它。现在买用 market，说了具体价格用 limit。',
   {market:draftMarket,symbol,kind:pick('single 单笔买卖，protect 给已有仓位加止盈止损，trailing 移动止损，twap 按时间分批。默认 single',['single','protect','trailing','twap']),
    action:pick('永续用 open_long 做多、open_short 做空、close 平仓；现货用 buy、sell。用户没说过方向就不填',['open_long','open_short','close','buy','sell']),
@@ -175,7 +190,7 @@ const secTail='数据默认来自富途。回答写明数据来源、币种和�
 // 判断记录，第 5 段
 const journal=[
  ['journal_add','记下用户对行情的一个判断，到期由程序核对对错。只在用户要求记录时用，保存后不能修改。当时的价格由程序自动附上。',
-  {market:alertMarket,symbol:alertSymbol,direction:pick('看多 long，看空 short，震荡 range',['long','short','range'],must),basis:str('依据',must),trigger:str('什么情况下入场'),invalidation:str('什么情况说明判断错了'),stopLossPrice:num('止损价'),confidence:pick('把握程度',['low','medium','high']),days:int('观察几天，1 到 90')}],
+  {market:alertMarket,symbol:alertSymbol,source:alertSource,direction:pick('看多 long，看空 short，震荡 range',['long','short','range'],must),basis:str('依据',must),trigger:str('什么情况下入场'),invalidation:str('什么情况说明判断错了'),stopLossPrice:num('止损价'),confidence:pick('把握程度',['low','medium','high']),days:int('观察几天，1 到 90')}],
  ['journal_list','查以前记下的判断、对错和正确率。不足 20 条时，说明样本太少。',{symbol:str('只看一个标的时填'),status:pick('默认 all',['all','open','done']),limit:int('1 到 20，默认 10')}],
  ['journal_close','提前结束一条判断，按现在的价格核对。用户要求时才用。',{id:str('记录编号，来自 journal_list',must),note:str('用户补充的话')}]
 ];
@@ -207,7 +222,7 @@ export function apply(ctx){
   // 预设是会话的父作用域，白名单必须在会话上生效，否则会连预设工具也一起挡掉。
   const preset=scopeOf(ctx);
   if(!preset)throw Error('缺少 trading 预设作用域');
-  const allow=['account_overview','ask_user_question','cn_candles','cn_dragon_tiger','cn_fundamentals','cn_limit_up','cn_news','cn_quote','cn_screen','cn_search','draft_alert','draft_dca','draft_discard','draft_grid','draft_order','draft_recurring','draft_rule','draft_update','ht_cohort_history','ht_cohort_now','ht_coin_positions','ht_wallet','journal_add','journal_close','journal_list','market_candles','market_funding_history','market_orderbook','market_overview','sec_candles','sec_market','sec_quote','sec_search','strategy_change','strategy_pause','strategy_status','strategy_stop','web_fetch','web_search'];
+  const allow=['account_overview','ask_user_question','cn_candles','cn_dragon_tiger','cn_fundamentals','cn_limit_up','cn_news','cn_quote','cn_screen','cn_search','draft_alert','draft_dca','draft_discard','draft_grid','draft_order','draft_recurring','draft_rule','draft_update','ht_cohort_history','ht_cohort_now','ht_coin_positions','ht_wallet','journal_add','journal_close','journal_list','market_candles','market_funding_history','market_options','market_orderbook','market_overview','market_positioning','market_rank','market_search','market_session','sec_candles','sec_market','sec_quote','sec_search','strategy_change','strategy_pause','strategy_status','strategy_stop','web_fetch','web_search'];
   ctx.on('agent/created',({agent})=>{
     if(!scopeChainOf(agent).includes(preset))return;
     // 销毁时由会话自身的 effect 清理。

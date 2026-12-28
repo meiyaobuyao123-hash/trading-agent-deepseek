@@ -72,7 +72,7 @@ const server=http.createServer({maxHeaderSize:16384,requestTimeout:15000,headers
       if(route==='trading' && contract.methods[data?.method]!=='direct')return done(403);
       if(route==='action'&&!contract.actions.includes(data?.name))return done(403);
       if(route==='action'&&data.name==='sources'&&(!['view','status'].includes(data.input?.op)||Object.keys(data.input).length!==1||Object.keys(data).length!==2))return done(403);
-      if(route==='action'&&data.name==='strategy'&&(!data.input||Object.keys(data).length!==2||!['list','confirm','discard','events','paper','limits','resetPaper','pauseAll','flatten','seen','notifyNow','pause','stop','resume','cancelPending','reprice','switch'].includes(data.input.op)))return done(403);
+      if(route==='action'&&data.name==='strategy'&&(!data.input||Object.keys(data).length!==2||!['list','publicStatus','toggleHours','confirm','discard','events','paper','limits','resetPaper','pauseAll','flatten','seen','notifyNow','pause','stop','resume','cancelPending','reprice','switch'].includes(data.input.op)))return done(403);
       // The browser can request a native action but may never submit a value or path.
       if(route==='action'&&data.name.startsWith('ths')&&Object.keys(data).length!==1)return done(403);
     }

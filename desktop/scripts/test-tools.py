@@ -43,8 +43,8 @@ def exercise():
                 os.write(readers[src],json.dumps({'id':row['id'],**reply}).encode()+b'\n')
         _,code=os.waitpid(pid,0)
         pid=None
-        assert code==0 and len(calls)==36 and set(calls.values())=={2}
-        print('39 tools x 3 paths; 72 verified product pipe frames')
+        assert code==0 and len(calls)==41 and set(calls.values())=={2}
+        print('44 tools x 3 paths; 82 verified product pipe frames')
     finally:
         if pid:
             os.kill(pid,signal.SIGTERM)

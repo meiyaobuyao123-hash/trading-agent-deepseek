@@ -18,6 +18,8 @@ if (!/\.deepseek\.test\/run-[a-f0-9]{32}\/network-boundary\/packaged\/tmp\/(fres
   || !['fresh','seed','upgrade','rollback'].includes(phase)) process.exit(64);
 const prior=root.endsWith('/prior')||root.endsWith('/v041');
 const upgraded=['fresh','upgrade'].includes(phase);
+// 0.10.0 also uses Harness 0.4 for seed and restored sessions. Keep the old roster on these two legs.
+const modern=upgraded||root.endsWith('/prior');
 const product=prior||['upgrade','fresh'].includes(phase)||root.endsWith('/roundtrip22');
 const result = {stage:'start',fail:[],tools:[],egress:[],uploads:0,active:[],reply:false};
 const save=()=>writeFileSync(join(state,phase+'.json'),JSON.stringify(result),{mode:0o600});
@@ -76,7 +78,7 @@ globalThis.fetch=async (input,init={})=>{
       return Response.json({content:[{type:'web_search_tool_result',content:[
         {type:'web_search_result',title:'fixture',url:testPage,snippet:'offline'}]}]});
     }
-    if(upgraded&&JSON.stringify(body.system).includes('Create a concise title')){
+    if(modern&&JSON.stringify(body.system).includes('Create a concise title')){
       result.routes.titles++;
       return stream(null,'synthetic title');
     }
@@ -84,7 +86,7 @@ globalThis.fetch=async (input,init={})=>{
       result.routes.compact++;
       return stream(null,'A brief synthetic summary of the prior request.');
     }
-    if(upgraded&&!body.tools?.length)return safety('unexpected-auxiliary');
+    if(modern&&!body.tools?.length)return safety('unexpected-auxiliary');
     result.routes.chat++;
     if(phase==='fresh'){
       result.turns=(result.turns??0)+1;
@@ -99,7 +101,7 @@ globalThis.fetch=async (input,init={})=>{
       if(body.tools?.length && !result.fingerprint){
         const sha=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
         const system=typeof body.system==='string'?body.system:body.system.map(v=>v.text).join('');
-        result.fingerprint={systemChars:[...system].length,trimmed:[...system.trim()].length,system:sha(body.system),tools:sha(body.tools)};
+        result.fingerprint={systemChars:[...system].length,trimmed:[...system.trim()].length,system:sha(body.system),tools:sha(body.tools),common:sha(body.tools.filter(t=>!t.name.startsWith('market_')&&!t.name.startsWith('sec_')&&!['journal_add','draft_alert'].includes(t.name)))};
       }
       result.received=true;
       if(phase==='fresh'&&body.tools?.length){
@@ -176,7 +178,7 @@ try{
   }
   stage('workspace');
   const workspace=await ctx.get('workspaceRegistry').initializeDefault(async()=>process.cwd());
-  const dir=upgraded?await ctx.get('workspaceRegistry').environments.mainDirectory(workspace.defaultEnvironmentId):workspace.path;
+  const dir=modern?await ctx.get('workspaceRegistry').environments.mainDirectory(workspace.defaultEnvironmentId):workspace.path;
   if(dir!==process.cwd())safety('workspace-mismatch');
   const ctl=ctx.get('sessionController');
   if(product){
@@ -184,7 +186,7 @@ try{
     result.presets=(await presets.list()).map(x=>x.id);
     verify(result.presets.join(',')==='trading'&&presets.defaultId==='trading','preset');
   }
-  const readPage=upgraded ? ctl.events.bind(ctl) : ctl.page.bind(ctl);
+  const readPage=modern ? ctl.events.bind(ctl) : ctl.page.bind(ctl);
   const page=async id=>JSON.stringify(await readPage({address:{kind:'session',sessionId:id},maxMessages:50},AbortSignal.timeout(4000)));
   for(const prev of phase==='upgrade'?['seed']:phase==='rollback'?['seed']:[]){
     stage('read-'+prev);
@@ -216,7 +218,7 @@ try{
     verify(result.reply,'reply');
     if(phase==='upgrade') verify((await page(sessionId)).includes('OFFLINE-REPLY-upgrade'),'read-upgrade');
     if(phase==='rollback') verify((await page(sessionId)).includes('OFFLINE-REPLY-seed'),'resume-seed');
-    if(upgraded){
+    if(modern){
       stage('sidebar-search');
       const search=ctx.get('sessionSearch');
       let hit=false;
@@ -230,7 +232,7 @@ try{
       verify(!result.tools.some(t=>t.includes('session_search')||t.includes('session_event_search')),'model-search');
     }
     if(phase==='fresh')verify(result.rejections===negative.length,'negative-count');
-    if(product)verify(result.tools.join(',')===(prior&&!upgraded?process.env.TEST_PRIOR_TOOLS:market?'account_overview,ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,draft_alert,draft_dca,draft_discard,draft_grid,draft_order,draft_recurring,draft_rule,draft_update,ht_cohort_history,ht_cohort_now,ht_coin_positions,ht_wallet,journal_add,journal_close,journal_list,market_candles,market_funding_history,market_orderbook,market_overview,sec_candles,sec_market,sec_quote,sec_search,strategy_change,strategy_pause,strategy_status,strategy_stop,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
+    if(product)verify(result.tools.join(',')===(prior&&!upgraded?process.env.TEST_PRIOR_TOOLS:market?'account_overview,ask_user_question,cn_candles,cn_dragon_tiger,cn_fundamentals,cn_limit_up,cn_news,cn_quote,cn_screen,cn_search,draft_alert,draft_dca,draft_discard,draft_grid,draft_order,draft_recurring,draft_rule,draft_update,ht_cohort_history,ht_cohort_now,ht_coin_positions,ht_wallet,journal_add,journal_close,journal_list,market_candles,market_funding_history,market_options,market_orderbook,market_overview,market_positioning,market_rank,market_search,market_session,sec_candles,sec_market,sec_quote,sec_search,strategy_change,strategy_pause,strategy_status,strategy_stop,web_fetch,web_search':'ask_user_question,web_fetch,web_search'),'tool-roster');
   }
   await sleep(1300);
   if (phase==='fresh'){

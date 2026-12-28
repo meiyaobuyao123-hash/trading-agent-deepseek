@@ -1,6 +1,6 @@
 {
   "name": "deepseek-harness-desktop",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "private": true,
   "description": "DeepSeek Harness 的本地 macOS 客户端",
   "devDependencies": {
@@ -10,6 +10,6 @@
     "@wdio/tauri-plugin": "1.5.1"
   },
   "dependencies": {
-    "@trading-agent/trading-core": "git+https://github.com/meiyaobuyao123-hash/trading-core.git#541ce4635e0d9818bfe2d37dd64a6286d8054d7a"
+    "@trading-agent/trading-core": "git+https://github.com/meiyaobuyao123-hash/trading-core.git#e7a9f33f4a318e6b2c73c3cc25b322eea5fbefe6"
   }
 }

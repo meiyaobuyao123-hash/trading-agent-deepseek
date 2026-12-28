@@ -156,7 +156,13 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
             print('request',migration,phase,info['fingerprint'],flush=True)
         if migration=='prior':
             if phase=='seed': original=info.get('fingerprint')
-            elif original is None or original!=info.get('fingerprint'): issues.append(phase+'-request-changed')
+            elif original is None or not info.get('fingerprint'): issues.append(phase+'-request-missing')
+            elif phase=='upgrade':
+                # V1.2 changes nine market tools, four security descriptions and two source fields.
+                for key in ('system','common'):
+                    if original[key]!=info['fingerprint'][key]:issues.append(phase+'-'+key+'-changed')
+                if original['tools']==info['fingerprint']['tools']:issues.append('unchanged-tools')
+            elif original!=info.get('fingerprint'): issues.append(phase+'-request-changed')
         if new and any('session-search' in f.parts and f.is_file() for f in sample.rglob('*')):
             raise RuntimeError('搜索索引落盘')
         if phase=='fresh' and info.get('contract'):
@@ -166,7 +172,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
         print(phase,rc,json.dumps(info,ensure_ascii=False)[:600],flush=True)
         if info['egress'] or info['active'] or ((new or reference) and info['uploads']) or (sample/'state/mcp-started').exists():
             raise RuntimeError('安全检查失败 '+phase)
-        if (new or reference) and (set(info['tools'])-(set(["account_overview","ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","draft_alert","draft_dca","draft_discard","draft_grid","draft_order","draft_recurring","draft_rule","draft_update","ht_cohort_history","ht_cohort_now","ht_coin_positions","ht_wallet","journal_add","journal_close","journal_list","market_candles","market_funding_history","market_orderbook","market_overview","sec_candles","sec_market","sec_quote","sec_search","strategy_change","strategy_pause","strategy_status","strategy_stop","web_fetch","web_search"]) if new else {'ask_user_question','web_search','web_fetch'})):
+        if (new or reference) and (set(info['tools'])-(set(["account_overview","ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","draft_alert","draft_dca","draft_discard","draft_grid","draft_order","draft_recurring","draft_rule","draft_update","ht_cohort_history","ht_cohort_now","ht_coin_positions","ht_wallet","journal_add","journal_close","journal_list","market_candles","market_funding_history","market_options","market_orderbook","market_overview","market_positioning","market_rank","market_search","market_session","sec_candles","sec_market","sec_quote","sec_search","strategy_change","strategy_pause","strategy_status","strategy_stop","web_fetch","web_search"]) if new else {'ask_user_question','web_search','web_fetch'})):
             raise RuntimeError('模型出现额外工具')
         if rc or info['stage']!='complete' or info['fail']:
             issues.append(phase+'-'+info['stage'])

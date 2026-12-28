@@ -53,6 +53,7 @@ class Deploy(unittest.TestCase):
         self.assertEqual(d.inventory(saved),self.before)
         self.assertRaises(RuntimeError,d.clone_verified,self.data,saved)
     def test_041(self):self.cycle('0.4.1')
+    def test_0100(self):self.cycle('0.10.0')
     def test_090(self):self.cycle('0.9.0')
     def test_incomplete(self):
         fake_app(self.old,'0.9.0')
