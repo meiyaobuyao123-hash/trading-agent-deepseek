@@ -338,13 +338,13 @@ pub fn source_action(app:&AppHandle,input:&Value,browser:bool)->Result<Value,Str
     let valid=match op{
         "share"=>!browser&&obj.len()==4&&input["approved"]==true&&input["enabled"].is_boolean()&&input["securities"].is_boolean(),
         "privacy"=>!browser&&obj.len()==1,
-        "view"|"status"|"htPrompt"|"htRemove"|"quotesOff"|"refresh"|"fundOff"|"scan"|"accept"|"cancelScan"|"poll"|"cancelInspect"|"opendOff"=>obj.len()==1,
+        "view"|"status"|"htPrompt"|"htRemove"|"equityPrompt"|"equityRemove"|"quotesOff"|"refresh"|"fundOff"|"scan"|"accept"|"cancelScan"|"poll"|"cancelInspect"|"opendOff"=>obj.len()==1,
         "quotesConnect"|"inspect"=>obj.len()==2&&port(),
         "save"=>obj.len()==3&&port()&&input["selected"].as_array().is_some_and(|a|(1..=8).contains(&a.len())&&a.iter().all(|v|v.as_str().is_some_and(|s|s.len()==24&&s.bytes().all(|c|c.is_ascii_hexdigit())))),
         _=>false
     };
     if !valid{return Err(bad())}
-    if !matches!(op,"htPrompt"|"htRemove"|"status"|"quotesConnect"|"quotesOff"){
+    if !matches!(op,"htPrompt"|"htRemove"|"equityPrompt"|"equityRemove"|"status"|"quotesConnect"|"quotesOff"){
         return app.state::<Arc<Broker>>().holdings(input)
     }
     let state=app.state::<Arc<DesktopState>>();

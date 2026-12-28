@@ -166,11 +166,11 @@ const chainTail='数据来自 HyperTracker，约 15 到 20 分钟更新一次，
 const secCodes={type:'array',items:{type:'string'},required:true,description:'1 到 10 个代码，例如 ["HK.00700","US.AAPL"]'};
 const sec=[
  ['sec_search','按名称或代码查港股、美股和 ETF 的完整代码。报价、起草提醒之前先用它查准。同一家公司两地都有股票时，先问用户要哪一个，例如阿里巴巴。',{query:str('名称或代码，例如 腾讯、AAPL',must),market:pick('不填就两个市场都查',['hk','us']),limit:int('1 到 10，默认 10')}],
- ['sec_quote','查港股、美股和 ETF 的现价、涨跌幅、买卖价、每手股数和是否停牌。每次问现价都重新查。',{codes:secCodes}],
+ ['sec_quote','查港股、美股和 ETF 的现价、涨跌幅、买卖价、每手股数和是否停牌。每次问现价都重新查。source 是 binance 时只有买一价和卖一价，没有涨跌幅。',{codes:secCodes,source:pick('默认 futu 富途。用户点名币安，或者说没有富途时用 binance',['futu','binance'])}],
  ['sec_candles','查港股、美股和 ETF 的日线或小时线，以及和 market_candles 相同的指标。问走势时用。',{code:str('完整代码，例如 HK.00700',must),interval:pick('默认 1d',['1d','1h']),limit:int('参与计算的根数，1 到 300，默认 120')}],
  ['sec_market','查港股和美股现在开不开市、下次开盘时间、今天是不是半日市。',{market:pick('不填就两个市场都查',['hk','us'])}]
 ];
-const secTail='数据来自富途。回答写明币种和行情时间，quoteLevel 是延迟行情时要说明。港股用港币，美股用美元，不自动换算。只能查询和设提醒，不能下单。没连接时，请用户打开 OpenD 并在交易所页连接。查不到就说没拿到和原因，不用网页价格代替。';
+const secTail='数据默认来自富途。回答写明数据来源、币种和行情时间，quoteLevel 是延迟行情时要说明。港股用港币，美股用美元，不自动换算。只能查询和设提醒，不能下单。富途没连接时，请用户打开 OpenD 并在交易所页连接。查不到就说没拿到和原因，不用网页价格代替。';
 
 // 判断记录，第 5 段
 const journal=[
