@@ -218,7 +218,12 @@ def export_ui(runs,partial=False):
             manifest=strategy/'screens.json'
             assert manifest.resolve()==manifest and manifest.is_file()
             screens=json.loads(manifest.read_bytes())
-            assert len(screens)==62
+            assert sum(int(name[:2])<27 for name in screens)==62
+            assert {name for name in screens if int(name[:2])>=27}=={
+                f'{scene}-{width}' for width in [960,1440] for scene in [
+                    '27-existing','27-equity','27-normal','27-partial','27-failed','27-loading',
+                    '28-base','28-alert','29-filter']}
+            assert len(screens)==80
             (dest/'strategy').mkdir(mode=0o700)
             for stem in screens:
                 assert re.fullmatch(r'[\w-]+-(960|1440)',stem)
