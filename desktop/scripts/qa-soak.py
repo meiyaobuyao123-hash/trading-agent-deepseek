@@ -4,6 +4,39 @@ from pathlib import Path
 from decimal import Decimal
 if not __debug__:sys.exit(64)
 os.umask(0o077)
+def sleep_isolated_app(proc, seconds):
+ # Rust deliberately creates separate process groups. Pause individual members
+ # of this test's new session, never a group inherited from the developer shell.
+ leader=proc.pid
+ def owned(pid):
+  return (leader>1 and proc.poll() is None and os.getsid(0)!=leader
+          and os.getsid(leader)==leader and os.getsid(pid)==leader)
+ if not owned(leader):raise RuntimeError('fixture session not owned')
+ tree=[tuple(map(int,x.split())) for x in subprocess.check_output(
+     ['/bin/ps','-axo','pid=,ppid='],text=True).splitlines() if x.strip()]
+ family=[leader]
+ for _ in range(8):
+  for child,parent in tree:
+   if parent in family and child not in family:family.append(child)
+ if len(family)<5 or not all(owned(pid) for pid in family):
+  raise RuntimeError('incomplete fixture session, sleep skipped')
+ print('sleep simulation, isolated processes',len(family),seconds,flush=True)
+ paused=[]
+ try:
+  for pid in family:
+   if not owned(pid):raise RuntimeError('fixture process changed')
+   paused.append(pid)
+   os.kill(pid,signal.SIGSTOP)
+  time.sleep(seconds)
+ finally:
+  for pid in reversed(paused):
+   try:
+    if os.getsid(pid)==leader:os.kill(pid,signal.SIGCONT)
+   except ProcessLookupError:pass
+ if proc.poll() is not None:raise RuntimeError('unexpected exit after wake')
+
+long_mode=sys.argv[2:]==['--eight-hours']
+if sys.argv[2:] and not long_mode:sys.exit(64)
 q=Path(sys.argv[1]).resolve(strict=True)
 assert re.fullmatch(r'/private/tmp/ma12\.[a-zA-Z0-9]{6}',str(q)) and (q/'.moneyagent-local-v2').is_file()
 app=q/'installed/MoneyAgent.app/Contents'
@@ -54,9 +87,11 @@ def sample():
  feed=data/'runtime/feed-count'
  return [len(fills),alerts,int(feed.read_text() or 0) if feed.exists() else 0]
 start=time.monotonic()
-p=subprocess.Popen([bin],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+p=subprocess.Popen([bin],env=env,start_new_session=long_mode,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 print('start',int(time.time()),p.pid,flush=True)
-duration=7200
+duration=28800 if long_mode else 7200
+wake_plan=[180,14400] if long_mode else []
+check_wake=False
 base=None
 prev=0
 try:
@@ -74,10 +109,20 @@ try:
   if dt>100:
    assert n and a and c>prev and count>=5,'missing fills, alert or heartbeat'
   if base:assert mem<=base*1.20,'memory growth'
+  if check_wake:
+   print('PASS wake and reconciliation',dt,flush=True)
+   check_wake=False
   if dt>=duration:break
   prev=c
-  time.sleep(min(60,duration-dt) if duration-dt>25 else 26)
- print('PASS 7200s',flush=True)
+  if wake_plan and dt>=wake_plan[0]:
+   wake_plan.pop(0)
+   sleep_isolated_app(p,40)
+   check_wake=True
+   time.sleep(20)
+  else:
+   time.sleep(min(60,duration-dt) if duration-dt>25 else 26)
+ assert not wake_plan and not check_wake
+ print(f'PASS {duration}s',flush=True)
 finally:
  if p.poll()==None:
   subprocess.run(['osascript','-l','JavaScript','-e',f"ObjC.import('AppKit'); $.NSRunningApplication.runningApplicationWithProcessIdentifier({p.pid}).terminate"],capture_output=True)
