@@ -172,12 +172,14 @@ def main():
         node=BUILD/('node-v'+spec['version']+'-'+spec['platform'])/'bin/node'
         env.update(CARGO_NET_OFFLINE='true',PATH=str(node.parent)+os.pathsep+env['PATH'])
         if node.read_bytes()!=(resources/'node/bin/node').read_bytes():raise SystemExit('Node 不一致')
-        for item in ['desktop-entry.mjs','trading/trading.patch.yml','trading/trading-tools.mjs']:
+        for item in ['desktop-entry.mjs','trading/trading.patch.yml','trading/trading-tools.mjs','trading/brand/lib/client.js']:
             shutil.copy2(ROOT/'runtime'/item,resources/'harness'/item)
         # Cached resources already contain the approved helper. Do not rewrite the dependency tree.
         importlib.import_module('check-brand').verify_exchange_helper(resources)
     else:
         node = prepare(env)
+    shutil.copy2(ROOT/'assets/MoneyAgent.icns', BUILD/'icons/icon.icns')
+    shutil.copy2(ROOT/'assets/icon_32x32.png', BUILD/'icons/32x32.png')
     importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached)
     parity(resources)
     subprocess.run(['python3','-B',ROOT/'scripts/prepare-license.py',*(['--qa'] if arguments.license_qa else [])],check=True)

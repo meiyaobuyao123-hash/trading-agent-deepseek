@@ -369,13 +369,26 @@ fn main() {
             app.manage(trading::Broker::start(&resources,&data)?);
             let state=Arc::new(DesktopState{child:Mutex::new(None),data_market:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
             app.manage(state.clone());
+            let large = app.primary_monitor()?.is_some_and(|m| m.scale_factor() >= 1.5);
+            let (artwork, size): (&[u8], u32) = if large {(include_bytes!("../../assets/menu@2x.rgba"), 36)} else {(include_bytes!("../../assets/menu.rgba"), 18)};
+            tauri::tray::TrayIconBuilder::with_id("moneyagent")
+                .icon(tauri::image::Image::new(artwork,size,size))
+                .icon_as_template(true)
+                .tooltip("MoneyAgent")
+                .on_tray_icon_event(|tray, event| {
+                    if let tauri::tray::TrayIconEvent::Click {button_state:tauri::tray::MouseButtonState::Up,..} = event {
+                        if let Some(shell)=tray.app_handle().get_webview_window("shell") {
+                            let _=shell.show(); let _=shell.unminimize(); let _=shell.set_focus();
+                        }
+                    }
+                }).build(app)?;
             portal::start_clock(app.handle().clone(),state.clone());
             let page=state.clone();
             WebviewWindowBuilder::new(app,"shell",WebviewUrl::App("index.html".into()))
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
                 .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
                 .title(format!("MoneyAgent 体验版 {}",app.package_info().version))
-                .inner_size(1240.0,820.0).min_inner_size(960.0,640.0).incognito(true).data_directory(data.join("webview"))
+                .inner_size(1240.0,820.0).min_inner_size(900.0,640.0).incognito(true).data_directory(data.join("webview"))
                 .on_navigation(|url|url.scheme()=="tauri" && url.host_str()==Some("localhost") || url.as_str()=="about:blank")
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {
                     #[cfg(feature="m1-test")]

@@ -70,14 +70,14 @@ def market_inventory(path):
     assert own=={k for k in new if not k.startswith('node_modules/')}
     for k in own:
         assert current[k]==('file',digest(src/k)),k
-    assert {k for k in own if current[k]!=new[k]}=={patch,'desktop-entry.mjs','package.json','package-lock.json','trading/trading-tools.mjs'}
+    assert {k for k in own if current[k]!=new[k]}=={patch,'desktop-entry.mjs','package.json','package-lock.json','trading/trading-tools.mjs','trading/brand/lib/client.js'}
     actual10=inventory(DESKTOP/'dist/0.10.0/MoneyAgent.app/Contents/Resources/runtime/harness')
     assert actual10.keys()==current.keys()
-    assert {k for k in current if current[k]!=actual10[k]}=={'trading/trading-tools.mjs'}
+    assert {k for k in current if current[k]!=actual10[k]}=={'trading/trading-tools.mjs','trading/brand/lib/client.js'}
     marker=b'- id: agent-preset-registry'
     assert (path/patch).read_bytes()==(base/patch).read_bytes().replace(marker,b"- id: session-search-sqlite\n  config:\n    indexPath: ':memory:'\n    warmup: true\n"+marker)
     assert json.loads((path/'node_modules/@deepseek-ai/dsh/package.json').read_bytes())['version']=='0.4.0-rc.1'
-    print('0.11.0 verified staged files',len(current),'only trading-tools.mjs differs from 0.10.0')
+    print('0.11.0 verified staged files',len(current),'only trading-tools and brand/client differ from 0.10.0')
     print('0.2.3 Harness identical 43467, updated entry + preset, added trading-tools')
     return previous
 
@@ -106,7 +106,11 @@ def verify():
                                        'task15/'+patch,'0.2.3/'+patch)))
     for name in sorted(extra):
         src=DESKTOP/'runtime'/name
-        assert src.resolve()==src and new[name]==('file',digest(src))
+        assert src.resolve()==src and digest(bundle/name)==digest(src)
+        if name=='trading/brand/lib/client.js':
+            assert new[name][1]!=digest(src) and 'M8 9h5' not in src.read_text()
+        else:
+            assert new[name]==('file',digest(src))
         print(name,src.stat().st_size,digest(src))
     host=(bundle/'trading/brand/lib/index.js').read_text()
     assert [s for s in host.splitlines() if not s.startswith('//')]==['export function apply() {}']
@@ -115,7 +119,7 @@ def verify():
     assert info['CFBundleIdentifier']==TEST_ID.removesuffix('.test')+'.licensetest'
     assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.13.0'
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
-    assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')
+    assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')==digest(DESKTOP/'assets/MoneyAgent.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'
     assert 'MIT License' in license_file.read_text()
     print('metadata, icon, MIT, empty host passed',digest(license_file))
