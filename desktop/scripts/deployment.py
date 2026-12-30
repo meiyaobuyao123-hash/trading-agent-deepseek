@@ -138,6 +138,39 @@ def exchange(current, staged, aside):
         raise
 
 
+def verify_program(src, dest):
+    # Compare only program trees. Never hash the application data or a link target.
+    baseline = inventory(src)
+    require(baseline == inventory(dest), '程序副本清单不一致')
+    for name, (kind, _) in baseline.items():
+        a, b = src / name, dest / name
+        require(stat.S_IMODE(a.lstat().st_mode) == stat.S_IMODE(b.lstat().st_mode),
+                '程序权限不符')
+        if kind == stat.S_IFLNK:
+            require(os.readlink(a) == os.readlink(b), '程序链接不符')
+        if kind != stat.S_IFREG:
+            continue
+        with a.open('rb') as before, b.open('rb') as after:
+            while True:
+                chunk = before.read(1024 * 1024)
+                require(chunk == after.read(1024 * 1024), '程序内容不符')
+                if not chunk:
+                    break
+
+
+def private_programs(suffix, create=False):
+    root = DATA.with_name(DATA.name + '.binaries-' + suffix)
+    if create:
+        real_folder(root.parent)
+        empty(root)
+        root.mkdir(mode=0o700)
+    real_folder(root)
+    require(stat.S_IMODE(root.stat().st_mode) == 0o700 and root.stat().st_uid == os.getuid(),
+            '程序备份目录权限不符')
+    require(root.stat().st_dev == APP.parent.stat().st_dev, '不支持跨卷替换，保留原应用')
+    return root
+
+
 def install(bundle):
     version = app_version(APP)
     require(version in SUPPORTED and app_version(bundle) == VERSION, '应用版本不符合升级路径')
@@ -146,22 +179,41 @@ def install(bundle):
     quit_app()
     saved = backup(DATA)
     suffix = saved.name.split('.backup-')[-1]
-    archived = APP.with_name('MoneyAgent.previous-' + suffix + '.app')
-    staged = APP.with_name('.MoneyAgent.pending-' + suffix + '.app')
+    private = private_programs(suffix, create=True)
+    archived, staged, check = private/'previous', private/'next', private/'verified-copy'
+    clone_verified(APP, check, False)
+    require(app_version(check) == version, '旧程序副本版本异常')
     clone_verified(bundle, staged, False)
     require(app_version(staged) == VERSION, '复制的应用版本异常')
+    verify_program(bundle, staged)
+    verify_program(APP, check)
     quit_app()
     require(inventory(saved) == inventory(DATA), '备份后数据发生变化，取消替换')
     exchange(APP, staged, archived)
-    require(app_version(APP) == VERSION and app_version(archived) == version, '替换后应用校验失败')
+    try:
+        require(app_version(APP) == VERSION and app_version(archived) == version, '替换后应用校验失败')
+    except BaseException:
+        exchange(APP, archived, private/'rejected')
+        raise
     print('已替换，请保留以下退回编号', suffix)
 
 
 def rollback(suffix):
     require(re.fullmatch(r'\d{8}-\d{6}-[a-f0-9]{8}', suffix), '退回编号无效')
     saved = DATA.with_name(DATA.name + '.backup-' + suffix)
-    archived = APP.with_name('MoneyAgent.previous-' + suffix + '.app')
-    newer = APP.with_name('MoneyAgent.upgraded-' + suffix + '.app')
+    archive_dir = DATA.with_name(DATA.name + '.binaries-' + suffix)
+    if os.path.lexists(archive_dir):
+        private = private_programs(suffix)
+        archived = private / 'previous'
+        verify_program(private/'verified-copy', archived)
+    else:
+        # Preserve recovery for an older operation that stored the old app beside the current one.
+        archived = APP.with_name('MoneyAgent.previous-' + suffix + '.app')
+        require(app_version(archived) in SUPPORTED, '旧版应用身份不符')
+        private = private_programs(suffix, create=True)
+        clone_verified(archived, private/'verified-copy', False)
+        verify_program(private/'verified-copy', archived)
+    newer = private / 'withdrawn'
     require(app_version(APP) == VERSION and app_version(archived) in SUPPORTED, '旧版或当前应用身份不符')
     empty(newer)
     quit_app()

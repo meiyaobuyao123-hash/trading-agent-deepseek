@@ -46,12 +46,93 @@ class Deploy(unittest.TestCase):
         after=d.inventory(d.DATA)
         d.rollback(tag)
         self.assertEqual(d.app_version(self.old),version)
-        self.assertEqual(d.app_version(self.base/f'MoneyAgent.upgraded-{tag}.app'),d.VERSION)
+        self.assertEqual(d.app_version(self.base/f'data.binaries-{tag}'/'withdrawn'),d.VERSION)
         kept,=self.base.glob('data.backup-*.upgraded-*')
         self.assertEqual(d.inventory(kept),after)
         self.assertEqual(d.inventory(self.data),self.before)
         self.assertEqual(d.inventory(saved),self.before)
         self.assertRaises(RuntimeError,d.clone_verified,self.data,saved)
+    def test_one_installed_app_and_verified_copy_before_switch(self):
+        fake_app(self.old,'0.4.1')
+        data=self.data
+        with patch.object(d,'exchange',wraps=d.exchange) as swap:
+            d.install(self.new)
+        saved,=self.base.glob('data.backup-*')
+        tag=saved.name.split('.backup-')[-1]
+        private=self.base/f'data.binaries-{tag}'
+        self.assertEqual([self.old],list(self.base.glob('*.app')))
+        self.assertEqual(stat.S_IMODE(private.stat().st_mode),0o700)
+        self.assertEqual(d.app_version(private/'previous'), '0.4.1')
+        self.assertEqual(d.app_version(private/'verified-copy'), '0.4.1')
+        self.assertEqual(swap.call_args.args,(self.old,private/'next',private/'previous'))
+        d.rollback(tag)
+        self.assertEqual([self.old],list(self.base.glob('*.app')))
+        self.assertEqual(d.app_version(private/'verified-copy'), '0.4.1')
+        self.assertEqual(d.app_version(private/'withdrawn'),d.VERSION)
+        self.assertEqual(d.inventory(data),self.before)
+    def test_same_size_damage_in_preflight_never_replaces_installed_app(self):
+        fake_app(self.old,'0.4.1')
+        (self.old/'Contents/binary').write_bytes(b'A')
+        original=d.clone_verified
+        def damaged(src,dest,*args,**kw):
+            result=original(src,dest,*args,**kw)
+            if src==self.old:
+                (dest/'Contents/binary').write_bytes(b'B')
+            return result
+        with patch.object(d,'clone_verified',side_effect=damaged),patch.object(d,'exchange') as swap:
+            with self.assertRaisesRegex(RuntimeError,'程序内容'):
+                d.install(self.new)
+            swap.assert_not_called()
+        self.assertEqual(d.app_version(self.old),'0.4.1')
+        self.assertEqual(d.inventory(self.data),self.before)
+    def test_failed_switch_original_returned(self):
+        fake_app(self.old,'0.4.1')
+        real_move=d.move
+        def failure(src,dest):
+            if src.name=='next' and dest==self.old:
+                raise OSError('synthetic rename failure')
+            real_move(src,dest)
+        with patch.object(d,'move',side_effect=failure):
+            self.assertRaises(OSError,d.install,self.new)
+        self.assertEqual(d.app_version(self.old),'0.4.1')
+        self.assertEqual(d.inventory(self.data),self.before)
+    def test_old_backup_layout_compatible(self):
+        fake_app(self.old,d.VERSION)
+        snap=d.backup(self.data)
+        tag=snap.name.split('.backup-')[-1]
+        fake_app(self.base/f'MoneyAgent.previous-{tag}.app','0.4.1')
+        (self.data/'trading/paper').write_bytes(b'synthetic')
+        d.rollback(tag)
+        self.assertEqual([self.old],list(self.base.glob('*.app')))
+        self.assertEqual(d.app_version(self.old),'0.4.1')
+        self.assertEqual(d.inventory(self.data), self.before)
+        self.assertEqual(d.app_version(self.base/f'data.binaries-{tag}'/'withdrawn'),d.VERSION)
+    def test_corrupt_previous_app_never_replaces_upgraded_data(self):
+        fake_app(self.old,'0.4.1')
+        d.install(self.new)
+        snap,=self.base.glob('data.backup-*')
+        tag=snap.name.split('.backup-')[-1]
+        previous=self.base/f'data.binaries-{tag}'/'previous'
+        (previous/'Contents/unexpected').write_bytes(b'extra')
+        (self.data/'trading/paper').write_bytes(b'changed')
+        active=d.inventory(self.data)
+        with patch.object(d,'restore') as restore:
+            self.assertRaisesRegex(RuntimeError,'副本清单',d.rollback,tag)
+            restore.assert_not_called()
+        self.assertEqual(d.inventory(self.data),active)
+        self.assertEqual(d.app_version(self.old),d.VERSION)
+    def test_refuse_redirected_program_and_changed_mode(self):
+        fake_app(self.old,'0.4.1')
+        clone=self.base/'clone'
+        (self.old/'alias').symlink_to('Contents/Info.plist')
+        d.clone_verified(self.old,clone,False)
+        d.verify_program(self.old,clone)
+        (clone/'Contents/Info.plist').chmod(0o700)
+        self.assertRaisesRegex(RuntimeError,'权限',d.verify_program,self.old,clone)
+        (clone/'Contents/Info.plist').chmod(stat.S_IMODE((self.old/'Contents/Info.plist').stat().st_mode))
+        (clone/'alias').unlink()
+        (clone/'alias').symlink_to('Contents/Else.plist')
+        self.assertRaisesRegex(RuntimeError,'链接|清单',d.verify_program,self.old,clone)
     def test_version_source(self):
         import json
         self.assertEqual(d.VERSION,json.loads((d.ROOT/'src-tauri/tauri.conf.json').read_text())['version'])
