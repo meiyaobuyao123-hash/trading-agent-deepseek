@@ -29,6 +29,10 @@ with tempfile.TemporaryDirectory(dir=base) as folder:
  assert send('status',skew=True)['state']=='EXPIRED_WINDDOWN'
  fixed=send('check',skew=True)
  assert fixed['online'] and fixed['state']=='ACTIVE'
+ before=path.read_bytes()
+ assert send('updates',skew=True)['versions']==[]
+ assert path.read_bytes()==before
+ assert send('status')['state']=='ACTIVE'
  assert send('check')['state']=='ACTIVE'
  path.write_bytes(b'broken')
  next(Path(folder).glob('*-pass')).write_bytes(b'broken')

@@ -154,9 +154,10 @@ func run()async throws -> Object{
  var cached=candidates.filter{$0.0.dev==dev && $0.0.pk==sha(pub)}.max{($0.0.seq,$0.1.high)<($1.0.seq,$1.1.high)}
  let now=wallClock()/1000
  let uptime=Int(ProcessInfo.processInfo.systemUptime)
- var high=max(now,cached?.1.high ?? 0)
+ var trusted=cached?.1.high ?? 0
+ var high=max(now,trusted)
  if let anchor=try db.record("anchor"),let a=try? parse(anchor),let t=a["trusted"] as? Int,let u=a["uptime"] as? Int,u<=uptime,t<10000000000{
-  high=max(high,t+uptime-u)
+  trusted=max(trusted,t+uptime-u);high=max(high,trusted)
  }
  if op=="activate" || op=="check" {
   do {
@@ -186,14 +187,17 @@ func run()async throws -> Object{
   return result
  }
  if result["online"] as? Bool == true {result["verifiedWall"]=now*1000}
- let saved=try JSONEncoder().encode(Cached(envelope:record.envelope,high:high))
- try db.put("pass",saved);try atomic(saved,local)
- try db.put("anchor",json(["trusted":high,"uptime":uptime]))
+ // 查询包列表不能把错误的墙钟带回本地凭据。疑似到期先交由 check 复核。
+ if op != "updates" && !(op=="status" && (l.expires_at.map{$0<=high} ?? false)){
+  let saved=try JSONEncoder().encode(Cached(envelope:record.envelope,high:high))
+  try db.put("pass",saved);try atomic(saved,local)
+  try db.put("anchor",json(["trusted":high,"uptime":uptime]))
+ }
  result["state"]=l.status != "active" ? "WINDDOWN" : (l.expires_at.map{$0<=high}==true ? "EXPIRED_WINDDOWN" : (now<high-600 ? "CLOCK" : (l.exp.map{$0<=high}==true ? "STALE" : (clientVersion.compare(l.min_safe_version,options:.numeric) == .orderedAscending ? "UNSAFE":"ACTIVE"))))
  result["activatedAt"]=l.activated_at.map{$0*1000} as Any? ?? NSNull();result["deadline"]=l.expires_at.map{$0*1000} as Any? ?? NSNull()
  result["floor"]=high*1000;result["features"]=l.features;result["offlineUntil"]=(l.exp ?? 9999999999)*1000
  if op=="updates"{
-  let (raw,_)=try await request("/api/updates",parse(JSONEncoder().encode(record.envelope)),key)
+  let (raw,_)=try await request("/api/updates",parse(JSONEncoder().encode(record.envelope)),key,trusted>0 ? trusted*1000 : nil)
   if let releases=try JSONSerialization.jsonObject(with:raw) as? [Object]{
    result["versions"]=releases.compactMap{$0["version"] as? String}.filter{$0.range(of:"^[0-9]+[.][0-9]+[.][0-9]+$",options:.regularExpression) != nil}
   }

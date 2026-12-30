@@ -26,6 +26,16 @@ fn advance(mut t:Value,now:u64,elapsed:u64)->Value{
  else if effective>=t["offlineUntil"].as_u64().unwrap_or(0){t["state"]=json!("STALE")}
  t
 }
+// 保留本机到期的计算结论，但先冻结新增风险，等本机助手核对后再通知策略退出。
+fn observed(t:Value,now:u64,elapsed:u64)->Value{
+ let was_current=visible(&t);
+ let mut answer=advance(t,now,elapsed);
+ if was_current&&answer["state"]=="EXPIRED_WINDDOWN"{
+   answer["state"]=json!("CLOCK");
+   answer["verifyExpiry"]=json!(true)
+ }
+ answer
+}
 pub fn current()->Value{
  #[cfg(feature="m1-test")]
  return json!({"state":"ACTIVE","features":["binance","cn_stock","futu"]});
@@ -34,7 +44,8 @@ pub fn current()->Value{
  let mut lock=LAST.lock().unwrap();
  let Some((t,stamp))=lock.as_mut() else{return restricted()};
  let now=epoch();
- let updated=advance(t.clone(),now,stamp.elapsed().as_millis() as u64);
+ let updated=observed(t.clone(),now,stamp.elapsed().as_millis() as u64);
+ if updated["verifyExpiry"]==true{return updated}
  if now>t["floor"].as_u64().unwrap_or(0)+stamp.elapsed().as_millis() as u64 {
   *t=updated.clone();*stamp=Instant::now();
  }
@@ -52,8 +63,11 @@ pub fn invoke(app:&AppHandle,op:&str,code:Option<String>)->Result<Value,String>{
  let msg=serde_json::to_vec(&json!({"op":op,"code":code})).map_err(|_|"请求错误")?;
  if p.stdin.take().unwrap().write_all(&msg).is_err(){let _=p.wait();return Err("授权服务中断".into())}
  let output=p.wait_with_output().map_err(|_|"授权服务不可用")?;
- let t:Value=serde_json::from_slice(&output.stdout).map_err(|_|"无法核对授权，请检查本机服务")?;
+ let mut t:Value=serde_json::from_slice(&output.stdout).map_err(|_|"无法核对授权，请检查本机服务")?;
  if !output.status.success(){return Err(t["error"].as_str().unwrap_or("未能核对授权").into())}
+ if op=="status"&&t["state"]=="EXPIRED_WINDDOWN"{
+  t["state"]=json!("CLOCK");t["verifyExpiry"]=json!(true);
+ }
  if op!="updates"{
   *LAST.lock().unwrap()=Some((t.clone(),Instant::now()));
   if let Some(s)=app.try_state::<Arc<DesktopState>>(){
@@ -83,12 +97,23 @@ pub fn schedule(app:AppHandle,state:Arc<DesktopState>){
  std::thread::spawn(move||{
   let mut fail=0usize;let mut last=String::new();let mut due=epoch();
   while !state.stopping.load(std::sync::atomic::Ordering::SeqCst){
-   let t=current();let mode=t["state"].as_str().unwrap_or_default();
+   let mut t=current();
+   if t["verifyExpiry"]==true{
+    t=invoke(&app,"check",None).unwrap_or_else(|_|{
+     let mut verdict=t.clone();
+     verdict["state"]=json!("EXPIRED_WINDDOWN");
+     verdict["notice"]=json!("联网核对失败，按已到期处理。请联网重试。");
+     verdict.as_object_mut().unwrap().remove("verifyExpiry");
+     *LAST.lock().unwrap()=Some((verdict.clone(),Instant::now()));verdict
+    });
+    due=epoch()+if t["online"]==true{79200000}else{300000};
+   }
+   let mode=t["state"].as_str().unwrap_or_default();
    if mode!=last{
     last=mode.to_string();
     if let Some(shell)=app.get_webview("shell"){let _=shell.eval("window.dispatchEvent(new Event('license-change'))");}
     if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.entitlement(&t)}
-    if mode=="EXPIRED_WINDDOWN"{due=0}
+    if mode=="EXPIRED_WINDDOWN"{due=due.min(epoch()+300000)}
    }
    if epoch()>=due&&(mode!="UNACTIVATED"||t["recoverable"]==true)&&mode!="OTHER_MAC"{
     let success=invoke(&app,"check",None).is_ok_and(|v|v["online"]==true);
@@ -103,6 +128,14 @@ pub fn schedule(app:AppHandle,state:Arc<DesktopState>){
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn before_publish(){
+  let local=json!({"state":"ACTIVE","floor":1000000,"deadline":2000000,"offlineUntil":1700000});
+  let decision=observed(local,2001000,50);
+  assert_eq!(decision["state"],"CLOCK");
+  assert_eq!(decision["verifyExpiry"],true);
+  assert!(!access(&decision,"resume"));
+  assert!(access(&decision,"flatten"));
+ }
  #[test]fn enforcement(){
   for state in ["DAMAGED","UNACTIVATED","OTHER_MAC","WINDDOWN","ENDED","EXPIRED_WINDDOWN","EXPIRED","CLOCK","STALE","UNSAFE","ACTIVE"]{
    let t=json!({"state":state});
