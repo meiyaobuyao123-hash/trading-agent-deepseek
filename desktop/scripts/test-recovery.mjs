@@ -143,3 +143,26 @@ test('模拟关机后跨时区启动，睡眠超过两分钟不重复恢复',asy
   }
  }finally{rmSync(dir,{recursive:true})}
 })
+test('无效目标在第一次取分片前拒绝，不能保存旧版或其他产品',async()=>{
+ const dir=fixture()
+ try{
+  const tx=new Transaction(dir)
+  let requests=0
+  for(const [m,exp] of [[manifest('0.12.0'),old],[manifest('00.12.1'),old],[manifest(),{...old,bundle:'other'}]]){
+   await a.rejects(tx.acquire(m,exp,pair.publicKey,n=>{requests++;return read(n)}))
+  }
+  a.equal(requests,0)
+  a.equal(tx.state().stage,'idle')
+ }finally{rmSync(dir,{recursive:true})}
+})
+test('拒绝下载目录中的链接，不跟随或改写其他对象',async()=>{
+ const dir=fixture()
+ try{
+  const m=manifest(),tx=new Transaction(dir)
+  const {symlinkSync}=await import('node:fs')
+  const p=join(dir,'existing')
+  writeFileSync(p,bytes);symlinkSync(p,join(dir,m.sha+'.part'))
+  await a.rejects(tx.acquire(m,old,pair.publicKey,read),/分片/)
+  a.deepEqual(readFileSync(p),bytes)
+ }finally{rmSync(dir,{recursive:true})}
+})

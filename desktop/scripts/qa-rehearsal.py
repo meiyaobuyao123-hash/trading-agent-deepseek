@@ -13,7 +13,7 @@ def identity(path):
 old=Path('/Applications/MoneyAgent.app')
 new=qa/'installed/MoneyAgent.app'
 ident,version=identity(old)
-assert old.resolve()==old and ident+'.licensetest'==identity(new)[0] and version=='0.4.1' and identity(new)[1]=='0.12.0'
+assert old.resolve()==old and ident+'.licensetest'==identity(new)[0] and version=='0.4.1' and identity(new)[1]=='0.13.0'
 src=Path.home()/'Library/Application Support'/ident
 assert src.resolve(strict=True)==src and src.stat().st_uid==os.getuid()
 def meta(p):

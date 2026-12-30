@@ -1,20 +1,30 @@
 // 受限的离线更新事务。不会操作 /Applications 或读取当前用户的数据目录。
 // 调用者必须单独完成 Apple 签名校验及原生授权；不能把服务器返回值当作执行命令。
-import {readFileSync,writeFileSync,lstatSync,mkdirSync,cpSync,realpathSync,renameSync,existsSync,openSync,closeSync,fsyncSync,statfsSync,readdirSync} from 'node:fs'
+import {constants,readFileSync,writeFileSync,lstatSync,mkdirSync,cpSync,realpathSync,renameSync,existsSync,openSync,closeSync,fsyncSync,statfsSync,readdirSync} from 'node:fs'
 import {createHash,randomUUID,verify} from 'node:crypto'
 import {join,resolve} from 'node:path'
 const need=(ok,msg)=>{if(!ok)throw new Error(msg)}
 export const hash=b=>createHash('sha256').update(b).digest('hex')
 function ver(v){
- need(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(v),'版本无效')
+ need(/^(?:0|[1-9]\d{0,4})(?:\.(?:0|[1-9]\d{0,4})){2}$/.test(v),'版本无效')
  return v.split('.').reduce((s,n)=>s*100000+Number(n),0)
 }
 export function proof(m){
  return Buffer.from(['MoneyAgent/update/v2',m.bundle,m.version,String(m.size),m.sha].join('\n'))
 }
-export function validate(m,expected,key,b){
+function target(m,expected,key){
+ need(Number.isSafeInteger(m.size)&&m.size>0&&m.size<=1500000000&&/^[a-f0-9]{64}$/.test(m.sha),'大小或摘要无效')
  need(m.bundle===expected.bundle&&ver(m.version)>ver(expected.version),'拒绝其他产品或较旧版本')
  need(verify(null,proof(m),key,Buffer.from(m.signature,'base64url')),'更新签名或版本号无效')
+}
+function partial(file){
+ const stat=lstatSync(file,{throwIfNoEntry:false})
+ if(!stat)return Buffer.alloc(0)
+ need(stat.isFile()&&stat.nlink===1&&stat.uid===process.getuid()&&stat.size<=1500000000,'拒绝异常分片')
+ return readFileSync(file,{flag:constants.O_RDONLY | constants.O_NOFOLLOW})
+}
+export function validate(m,expected,key,b){
+ target(m,expected,key)
  need(m.size===b.length&&hash(b)===m.sha,'文件校验错误')
 }
 export function checkSpace(free,download,expanded,current,data){
@@ -53,10 +63,10 @@ export class Transaction {
  }
  state(){return existsSync(this.path('progress'))?JSON.parse(readFileSync(this.path('progress'))):{stage:'idle'}}
  async acquire(m,expected,key,request){
-  need(Number.isSafeInteger(m.size)&&m.size>0&&m.size<=1500000000&&/^[a-f0-9]{64}$/.test(m.sha),'大小或摘要无效')
-  need(verify(null,proof(m),key,Buffer.from(m.signature,'base64url')),'更新签名或版本号无效')
+  target(m,expected,key)
   const file=this.path(m.sha+'.part')
-  let chunk=existsSync(file)?readFileSync(file):Buffer.alloc(0)
+  let chunk=partial(file)
+  need(chunk.length<=m.size,'分片长度异常')
   while(chunk.length<m.size){
    this.stage('download',{received:chunk.length,total:m.size})
    const r=await request(chunk.length)
@@ -69,7 +79,9 @@ export class Transaction {
  }
  async apply(m,expected,key,checks){
   need(this.state().stage==='verified','尚未验签')
-  const b=readFileSync(this.path(m.sha+'.part'))
+  target(m,expected,key)
+  need(this.state().sha===m.sha,'更新包与已下载版本不一致')
+  const b=partial(this.path(m.sha+'.part'))
   validate(m,expected,key,b)
   need(await checks.apple(b,m.bundle,m.version),'应用签名未通过')
   need(await checks.consent(),'未确认暂停策略')

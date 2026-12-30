@@ -24,14 +24,14 @@ function make(name,v,exit){
 }
 let done=false
 try{
- make('app','0.12.0',0);make('broken','0.12.1',19)
+ make('app','0.13.0',0);make('broken','0.13.1',19)
  mkdirSync(at('data'))
  writeFileSync(at('data/orders'),JSON.stringify({protected:true,fills:['first'],position:1}))
  const before=['app','data'].map(n=>inventory(at(n)))
  const data=execFileSync('/usr/bin/tar',['-C',at('broken'),'-cf','-','.'],{env:{COPYFILE_DISABLE:'1'}})
- const m={bundle:appId,version:'0.12.1',size:data.length,sha:hash(data)}
+ const m={bundle:appId,version:'0.13.1',size:data.length,sha:hash(data)}
  m.signature=sign(null,proof(m),signer.privateKey).toString('base64url')
- const old={bundle:appId,version:'0.12.0'},tx=new Transaction(dir)
+ const old={bundle:appId,version:'0.13.0'},tx=new Transaction(dir)
  let offset=0
  await assert.rejects(tx.acquire(m,old,signer.publicKey,n=>{if(n)throw Error('模拟中断');return {start:0,total:m.size,bytes:data.subarray(0,100)}}))
  await tx.acquire(m,old,signer.publicKey,n=>{offset=n;return {start:n,total:m.size,bytes:data.subarray(n)}})
@@ -60,7 +60,7 @@ try{
  const elapsed=performance.now()-start
  assert.ok(elapsed>=119900&&elapsed<125000)
  assert.equal(tx.state().stage,'restored')
- verify(at('app'),'0.12.0')
+ verify(at('app'),'0.13.0')
  assert.deepEqual(['app','data'].map(n=>inventory(at(n))),before)
  execFileSync(at('app/Contents/MacOS/probe'))
  assert.ok(existsSync(at('failed-data')))
