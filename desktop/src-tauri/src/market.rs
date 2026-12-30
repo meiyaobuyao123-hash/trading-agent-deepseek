@@ -174,12 +174,17 @@ impl Channel {
             }
             command.arg("--import").arg(mock);
         }
+        #[cfg(feature="license-qa")]
+        {
+            command.arg("--import").arg(format!("data:text/javascript,{}",include_str!("../../scripts/qa-egress.mjs")));
+            if !data {command.arg("--import").arg(format!("data:text/javascript,{}",include_str!("../../scripts/qa-feed.mjs")));}
+        }
         command.arg(entry);
         if let Some(root)=&self.strategy_path{
             command.arg(root);
             #[cfg(not(any(test,feature="m1-test")))]
             command.env("MONEYAGENT_TICKET",crate::license::current().to_string());
-            if !cfg!(feature="m1-test") && !root.ends_with("diagnostics") {command.env("MONEYAGENT_STREAM","public");}
+            if !cfg!(any(feature="m1-test",feature="license-qa")) && !root.ends_with("diagnostics") {command.env("MONEYAGENT_STREAM","public");}
         }
         if let Some(root) = &self.target {
             #[cfg(not(any(test,feature="m1-test")))]

@@ -13,4 +13,4 @@ out=root/'.build'
 swift=out/'TestPins.swift'
 swift.write_text('let publicKeys: [String:String] = [' + ','.join(json.dumps(k)+':'+json.dumps(v) for k,v in keys.items())+']\nlet testService='+json.dumps(identity+'.license-v2')+'\nlet clientVersion='+json.dumps(config['version'])+'\n')
 fixture='--fixture' in sys.argv
-subprocess.run(['xcrun','swiftc','-O','-parse-as-library','-module-cache-path',out/'clang',*(['-D','FIXTURE'] if fixture else []),root/'license/License.swift',swift,'-o',out/('test-lease' if fixture else 'resources/license-helper')],check=True)
+subprocess.run(['xcrun','swiftc','-O','-parse-as-library','-module-cache-path',out/'clang',*(['-D','FIXTURE'] if fixture or '--qa' in sys.argv else []),root/'license/License.swift',swift,'-o',out/('test-lease' if fixture else 'resources/license-helper')],check=True)

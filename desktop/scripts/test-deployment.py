@@ -52,6 +52,22 @@ class Deploy(unittest.TestCase):
         self.assertEqual(d.inventory(self.data),self.before)
         self.assertEqual(d.inventory(saved),self.before)
         self.assertRaises(RuntimeError,d.clone_verified,self.data,saved)
+    def test_version_source(self):
+        import json
+        self.assertEqual(d.VERSION,json.loads((d.ROOT/'src-tauri/tauri.conf.json').read_text())['version'])
+    def test_no_mixed_identity(self):
+        fake_app(self.old,'0.4.1')
+        p=self.old/'Contents/Info.plist'
+        v=plistlib.loads(p.read_bytes())
+        v['CFBundleIdentifier']=d.IDENT.removesuffix('.licensetest')
+        self.assertNotEqual(v['CFBundleIdentifier'], d.IDENT)
+        p.write_bytes(plistlib.dumps(v))
+        with patch.object(d, 'quit_app') as quit_app:
+            self.assertRaisesRegex(RuntimeError,'身份不符',d.install,self.new)
+            quit_app.assert_not_called()
+        self.assertEqual(d.inventory(self.data),self.before)
+        self.assertFalse(list(self.base.glob('data.backup-*')))
+    def test_0110(self):self.cycle('0.11.0')
     def test_041(self):self.cycle('0.4.1')
     def test_0100(self):self.cycle('0.10.0')
     def test_090(self):self.cycle('0.9.0')

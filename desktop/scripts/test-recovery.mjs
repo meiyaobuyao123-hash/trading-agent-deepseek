@@ -97,3 +97,49 @@ test('中断于复制后可再次更新，快照损坏拒绝恢复',async()=>{
  a.equal(readFileSync(join(dir,'data/orders'),'utf8'),'one protected position')
  rmSync(dir,{recursive:true})
 })
+
+test('模拟磁盘写满与重启，替换前保留原数据，恢复后可继续',async()=>{
+ for(const step of ['chunk','copied-data','replace']){
+  const dir=fixture()
+  try{
+   const tx=new Transaction(dir,phase=>{
+    if(phase===step)throw Object.assign(new Error('disk full'),{code:'ENOSPC'})
+   })
+   const m=manifest()
+   await a.rejects(async()=>{
+    await tx.acquire(m,old,pair.publicKey,read)
+    await tx.apply(m,old,pair.publicKey,checks)
+   },{code:'ENOSPC'})
+   const restarted=new Transaction(dir)
+   restarted.recover()
+   a.equal(readFileSync(join(dir,'app/version'),'utf8'),old.version)
+   a.equal(readFileSync(join(dir,'data/orders'),'utf8'),'one protected position')
+   if(step!=='replace'){
+    const offsets=[]
+    await restarted.acquire(m,old,pair.publicKey,n=>{offsets.push(n);return read(n)})
+    if(step==='chunk')a.equal(offsets[0],5)
+    await restarted.apply(m,old,pair.publicKey,checks)
+    a.equal(restarted.state().stage,'first')
+    a.equal(restarted.recover(restarted.state().deadline),'restored')
+   }
+  }finally{rmSync(dir,{recursive:true})}
+ }
+})
+test('模拟关机后跨时区启动，睡眠超过两分钟不重复恢复',async()=>{
+ const dir=fixture()
+ try{
+  const tx=await upgrade(dir)
+  const deadline=tx.state().deadline
+  a.equal(tx.recover(deadline-1),'waiting')
+  const mod=new URL('../license/recovery.mjs',import.meta.url).href
+  for(const zone of ['Pacific/Auckland','America/New_York']){
+   const child=spawnSync(process.execPath,['--input-type=module','-e',
+     'import {Transaction} from '+JSON.stringify(mod)+';const t=new Transaction(process.argv[1]);console.log(t.recover(Number(process.argv[2])))',
+     dir,String(deadline+8*3600000)],{env:{PATH:'/usr/bin:/bin',TMPDIR:tmpdir(),LANG:'en_US.UTF-8',TZ:zone},timeout:6000})
+   a.equal(child.status,0)
+   a.equal(child.stdout.toString().trim(),'restored')
+   a.equal(readFileSync(join(dir,'app/version'),'utf8'),old.version)
+   a.equal(readFileSync(join(dir,'data/orders'),'utf8'),'one protected position')
+  }
+ }finally{rmSync(dir,{recursive:true})}
+})

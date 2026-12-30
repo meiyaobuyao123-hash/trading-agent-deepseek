@@ -1,0 +1,11 @@
+import net from 'node:net';
+import tls from 'node:tls';
+import dgram from 'node:dgram';
+import {syncBuiltinESMExports} from 'node:module';
+const deny=()=>{throw Error('isolated trial')};
+net.Socket.prototype.connect=deny;
+tls.connect=deny;
+dgram.Socket.prototype.send=deny;
+globalThis.fetch=deny;
+globalThis.WebSocket=class{constructor(){deny()}};
+syncBuiltinESMExports();

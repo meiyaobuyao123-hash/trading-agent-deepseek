@@ -3,7 +3,7 @@
 import importlib
 import tempfile
 from parity import check as parity
-import argparse
+import argparse, re
 import hashlib
 import json
 import os
@@ -133,7 +133,12 @@ def main():
     parser.add_argument('--check-only',action='store_true')
     parser.add_argument('--app-only',action='store_true',help='执行正式产物校验，不生成磁盘映像')
     parser.add_argument('--negative-method',action='store_true',help='在临时副本去掉 refresh，必须失败')
+    parser.add_argument('--license-qa',action='store_true',help='仅供独立模拟测试，不能安装或分发')
     arguments = parser.parse_args()
+    if arguments.license_qa:
+        q=Path(os.environ.get("MA_TEST_ROOT",""))
+        if not re.fullmatch(r"/private/tmp/ma12\.[A-Za-z0-9]{6}",str(q)) or q.resolve()!=q or not (q/'.moneyagent-local-v2').is_file() or q.stat().st_mode&0o077:
+            raise SystemExit("缺少专用临时测试根")
     if platform.system() != 'Darwin' or platform.machine() != 'arm64':
         raise SystemExit('本脚本仅支持 Apple 芯片 macOS。')
     env = environment()
@@ -175,10 +180,10 @@ def main():
         node = prepare(env)
     importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached)
     parity(resources)
-    subprocess.run(['python3','-B',ROOT/'scripts/prepare-license.py'],check=True)
+    subprocess.run(['python3','-B',ROOT/'scripts/prepare-license.py',*(['--qa'] if arguments.license_qa else [])],check=True)
     if arguments.prepare_only:
         return
-    run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'build', '--target', 'aarch64-apple-darwin', '--bundles', 'app', '--no-sign', '--no-binary-patching', '--ci', '--', '--locked'], env)
+    run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'build', '--target', 'aarch64-apple-darwin', '--bundles', 'app', '--no-sign', '--no-binary-patching', '--ci', *(['--features','license-qa'] if arguments.license_qa else []), '--', '--locked'], env)
     config = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_text())
     app_name = config['productName']
     app = ROOT / 'target/aarch64-apple-darwin/release/bundle/macos' / (app_name + '.app')
@@ -187,10 +192,12 @@ def main():
     binary=(app/'Contents/MacOS/deepseek-harness-desktop').read_bytes()
     if any(flag in binary for flag in (b'--m1-test-data',b'--m1-test-broker',b'DSH_TEST_PIPE')):
         raise SystemExit('发行包含测试入口')
+    if (b'MA_ISOLATED_TRIAL' in binary) != arguments.license_qa:raise SystemExit('测试版与发行版区分失败')
     if arguments.app_only:
         return
     output = ROOT / 'dist'
-    output.mkdir(exist_ok=True)
+    if arguments.license_qa:output=output/'isolated-qa'
+    output.mkdir(parents=True,exist_ok=True)
     dmg = output / (app_name + '_' + config['version'] + '_aarch64.dmg')
     if dmg.exists():
         raise SystemExit('保留已有 DMG，拒绝覆盖')

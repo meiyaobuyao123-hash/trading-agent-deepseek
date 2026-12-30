@@ -7,6 +7,9 @@ if not __debug__:
 root=Path(__file__).resolve().parents[1]
 current=json.loads((root/'package.json').read_text())['version']
 baseline=json.loads((root/'scripts/previous-release.json').read_text())['version']
+if len(sys.argv)>1:
+    assert sys.argv[1:] in (['0.11.0'],['0.10.0'])
+    baseline=sys.argv[1]
 assert current.startswith('0.') and baseline.startswith('0.')
 folder='MoneyAgent.app/Contents/Resources/runtime/trading/pinned/public-broker.mjs'
 prior=root/'dist'/baseline/folder

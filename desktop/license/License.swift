@@ -71,7 +71,7 @@ struct Storage {
 }
 struct Envelope: Codable {let kid:String,data:String,sig:String}
 struct Lease: Decodable {
- let v:Int, lic:String,dev:String,pk:String,seq:Int,iat:Int,exp:Int?,status:String,expires_at:Int?,features:[String],min_safe_version:String,kid:String,nonce:String
+ let v:Int, lic:String,dev:String,pk:String,seq:Int,iat:Int,exp:Int?,activated_at:Int?,status:String,expires_at:Int?,features:[String],min_safe_version:String,kid:String,nonce:String
 }
 struct Cached: Codable {
  let envelope:Envelope, high:Int
@@ -190,7 +190,7 @@ func run()async throws -> Object{
  try db.put("pass",saved);try atomic(saved,local)
  try db.put("anchor",json(["trusted":high,"uptime":uptime]))
  result["state"]=l.status != "active" ? "WINDDOWN" : (l.expires_at.map{$0<=high}==true ? "EXPIRED_WINDDOWN" : (now<high-600 ? "CLOCK" : (l.exp.map{$0<=high}==true ? "STALE" : (clientVersion.compare(l.min_safe_version,options:.numeric) == .orderedAscending ? "UNSAFE":"ACTIVE"))))
- result["deadline"]=l.expires_at.map{$0*1000} as Any? ?? NSNull()
+ result["activatedAt"]=l.activated_at.map{$0*1000} as Any? ?? NSNull();result["deadline"]=l.expires_at.map{$0*1000} as Any? ?? NSNull()
  result["floor"]=high*1000;result["features"]=l.features;result["offlineUntil"]=(l.exp ?? 9999999999)*1000
  if op=="updates"{
   let (raw,_)=try await request("/api/updates",parse(JSONEncoder().encode(record.envelope)),key)

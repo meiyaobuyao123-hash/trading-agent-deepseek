@@ -20,8 +20,8 @@ export function showLicenseGate(){
   if(raw.startsWith('MA')&&(raw.length>16||input.value.toUpperCase().includes('MA-')))raw=raw.slice(2);
   raw=raw.replace(/O/g,'0').replace(/[IL]/g,'1');
   cells.forEach((cell,i)=>{cell.textContent=raw[i]||'';cell.classList.toggle('cur',i===raw.length)});
-  get('[data-field=shown]').textContent='MA-••••-••••-••••-'+(raw.slice(12,16)||'••••');
-  pane.querySelectorAll('div.lt i').forEach((mark,i)=>{mark.className=i<raw.length*2?'b':''});
+  get('[data-field=shown]').textContent='MA-****-****-****-'+(raw.slice(12,16)||'****');
+  pane.querySelectorAll('div.lt i').forEach((mark,i)=>{mark.className=i===raw.length*2?'n':i<raw.length*2?'b':''});
   go.disabled=checking||!/^[0-9A-HJKMNP-TV-Z]{16}$/.test(raw);
  }
  input.oninput=showKey;input.onkeydown=e=>{if(e.key==='Enter'&&!go.disabled)go.click()};
@@ -36,7 +36,7 @@ export function showLicenseGate(){
  };
  go.onclick=()=>void run('activate');get('[data-check]').onclick=()=>void run('check');
  pane.querySelectorAll<HTMLAnchorElement>('[data-local]').forEach(a=>a.onclick=e=>{e.preventDefault();void open(a.dataset.local!).catch(err=>label.textContent=String(err))});
- get('[data-field=note]').textContent='一个授权码只绑定一台 Mac。首次激活需要联网，激活后最长可离线使用 30 天。';
+ get('[data-field=note]').textContent='激活后，授权码将绑定此设备，且不可更换。';
  const actions=get('#protect');
  async function positions(){
   try{
@@ -56,8 +56,9 @@ export function showLicenseGate(){
   wasLocked=locked;
   if(!locked)return;
   const title=pane.querySelector('h1,h2');if(title)title.textContent=gateLabel(s);
-  get('[data-field=tag]').textContent=s.state==='UNACTIVATED'?'未激活':'待核对';
-  get('[data-field=until]').textContent=s.deadline?gateDate(s.deadline):'';
+  get('[data-field=tag]').textContent=s.state==='UNACTIVATED'?'待激活':'待核对';
+  get('[data-field=until]').textContent=s.deadline?gateDate(s.deadline):'自激活起计时';
+  get('[data-check]').hidden=s.state==='UNACTIVATED';
   if(s.state.includes('WINDDOWN'))await positions();else actions.replaceChildren();
   last=s.state;
  }

@@ -182,6 +182,8 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         command.arg("--import").arg(mock);
         fs::write(data.join("runtime/probe.sb"),trading::profile(&data,&app.path().home_dir().map_err(|_|"home")?,&node,&harness_resources)).map_err(|_|"profile")?;
     }
+    #[cfg(feature="license-qa")]
+    command.arg("--import").arg(format!("data:text/javascript,{}", include_str!("../../scripts/qa-egress.mjs")));
     command.arg(entry).current_dir(&workspace).env_clear().env("LANG", "en_US.UTF-8")
         .env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", node.parent().unwrap().display()))
         .env("DSH_DESKTOP_DESCRIPTOR", &descriptor_path).env("DSH_DESKTOP_LAUNCH_ID", &launch_id)
@@ -267,6 +269,21 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
 }
 
 fn data_path(app:&tauri::AppHandle)->PathBuf {
+    #[cfg(feature="license-qa")]
+    let path={
+        use std::os::unix::fs::MetadataExt;
+        assert!(app.config().identifier.ends_with(".licensetest"));
+        let p=PathBuf::from(std::env::var_os("MA_ISOLATED_TRIAL").expect("需要独立测试目录"));
+        let parent=p.parent().unwrap();
+        assert_eq!(parent.parent(), Some(std::path::Path::new("/private/tmp")));
+        assert!(parent.file_name().unwrap().to_string_lossy().starts_with("ma12."));
+        assert!(parent.join(".moneyagent-local-v2").is_file());
+        assert_eq!(p.canonicalize().unwrap(),p);
+        assert!(p.file_name().unwrap().to_string_lossy().starts_with("run-"));
+        for d in [p.as_path(),parent]{let st=d.metadata().unwrap();assert_eq!(st.uid(),unsafe{libc::geteuid()});assert_eq!(st.mode() & 0o077,0);}
+        p
+    };
+    #[cfg(not(feature="license-qa"))]
     let path=app.path().app_data_dir().unwrap();
     #[cfg(feature="m1-test")]
     {
@@ -357,7 +374,7 @@ fn main() {
             WebviewWindowBuilder::new(app,"shell",WebviewUrl::App("index.html".into()))
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
                 .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
-                .title(app.config().product_name.as_deref().unwrap_or("MoneyAgent"))
+                .title(format!("MoneyAgent 体验版 {}",app.package_info().version))
                 .inner_size(1240.0,820.0).min_inner_size(960.0,640.0).incognito(true).data_directory(data.join("webview"))
                 .on_navigation(|url|url.scheme()=="tauri" && url.host_str()==Some("localhost") || url.as_str()=="about:blank")
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {

@@ -1,0 +1,22 @@
+import {Book} from '../../../trading-core/packages/core/src/strategy/book.ts'
+import {Strategy} from '../../../trading-core/packages/core/src/strategy/engine.ts'
+import {preview} from '../../../trading-core/packages/core/src/strategy/preview.ts'
+import {existsSync,realpathSync} from 'node:fs'
+import assert from 'node:assert/strict'
+const dir=realpathSync(process.argv[2])
+assert.match(dir,/^\/private\/tmp\/ma12\.[A-Za-z0-9]{6}\/run-[A-Za-z0-9_-]+$/)
+assert.ok(!existsSync(dir+'/strategy'))
+const b=new Book(dir), s=new Strategy(b,async()=>{throw Error('no provider')})
+const t={at:Date.now(),mark:'100',source:'hyperliquid',size:4,max:25,hourlyPct:'0.01'}
+const fields={market:'perp',symbol:'ETH',leverage:1,lower:80,upper:120,amount:2400,grids:4,lowerStop:70,direction:'long',spacing:'arithmetic'}
+b.tx(()=>s.paper.activate({id:'grid',kind:'grid',fields,session:'qa',rev:1,preview:preview('grid',fields,t)},t,'desktop'))
+b.tx(()=>s.watch.activate({id:'watch',kind:'alert',fields:{symbol:'ETH',market:'perp',metric:'price',compare:'above',value:101,repeat:true},preview:{source:t.source},session:'qa',rev:1},t))
+b.close()
+if(process.argv[3]==='--self-test'){
+ const verify=new Book(dir)
+ const probe=new Strategy(verify,async()=>({...t,mark:'102',at:Date.now()}))
+ await probe.watch.cycle()
+ assert.ok(verify.db.prepare("SELECT 1 FROM inbox WHERE id='watch'").get())
+ verify.close()
+ console.log('PASS simulated threshold')
+}

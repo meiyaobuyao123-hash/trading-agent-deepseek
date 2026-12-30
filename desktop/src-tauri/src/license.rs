@@ -64,12 +64,13 @@ pub fn invoke(app:&AppHandle,op:&str,code:Option<String>)->Result<Value,String>{
  Ok(t)
 }
 pub fn display(t:Value)->Value{
- json!({"state":t["state"],"deadline":t["deadline"],"online":t["online"],"versions":t["versions"],"notice":t["notice"],"offlineUntil":t["offlineUntil"]})
+ json!({"state":t["state"],"activatedAt":t["activatedAt"],"deadline":t["deadline"],"online":t["online"],"versions":t["versions"],"notice":t["notice"],"offlineUntil":t["offlineUntil"]})
 }
 #[tauri::command]
 pub async fn authorization(webview:Webview,op:String,code:Option<String>)->Result<Value,String>{
  crate::trading::local(&webview)?;
- if webview.label()=="shell"&&matches!(op.as_str(),"purchase"|"recover"|"licenses"){
+ if webview.label()=="shell"&&matches!(op.as_str(),"purchase"|"renew"|"recover"|"licenses"){
+  let op=if op=="renew"{"purchase#renew"}else{op.as_str()};
   Command::new("/usr/bin/open").arg(format!("http://127.0.0.1:41871/{op}")).spawn().map_err(|_|"请先打开本机体验服务")?;
   return Ok(display(current()))
  }

@@ -13,9 +13,10 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-IDENT = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_bytes())['identifier']
-VERSION = '0.11.0'
-SUPPORTED = ('0.4.1', '0.9.0', '0.10.0')
+MANIFEST = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_bytes())
+IDENT = MANIFEST['identifier']
+VERSION = MANIFEST['version']
+SUPPORTED = ('0.4.1', '0.9.0', '0.10.0', '0.11.0')
 APP = Path('/Applications/MoneyAgent.app')
 DATA = Path.home() / 'Library/Application Support' / IDENT
 
