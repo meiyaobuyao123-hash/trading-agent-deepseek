@@ -9,7 +9,8 @@ import {existsSync,mkdirSync,mkdtempSync,readFileSync,writeFileSync,realpathSync
 import {Transaction,proof,hash,inventory} from '../license/recovery.mjs'
 import assert from 'node:assert/strict'
 process.umask(0o077)
-const appId='com.wenruiwei.tradingagent.deepseek.licensetest'
+const appId=JSON.parse(readFileSync(new URL('../src-tauri/tauri.conf.json',import.meta.url),'utf8')).identifier
+assert.match(appId,/^([a-zA-Z0-9-]+\.)+licensetest$/)
 const dir=mkdtempSync(join(realpathSync(tmpdir()),'moneyagent-upgrade-'))
 const at=(...p)=>join(dir,...p)
 writeFileSync(at('.synthetic'),'')
