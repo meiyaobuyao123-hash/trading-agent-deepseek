@@ -187,8 +187,9 @@ func run()async throws -> Object{
   return result
  }
  if result["online"] as? Bool == true {result["verifiedWall"]=now*1000}
- // 查询包列表不能把错误的墙钟带回本地凭据。疑似到期先交由 check 复核。
- if op != "updates" && !(op=="status" && (l.expires_at.map{$0<=high} ?? false)){
+ // 观察到的到期时间要跨进程保存。只有校验过的新通行证才能校正快钟。
+ // 版本查询不改变凭据或时间锚点。
+ if op != "updates" {
   let saved=try JSONEncoder().encode(Cached(envelope:record.envelope,high:high))
   try db.put("pass",saved);try atomic(saved,local)
   try db.put("anchor",json(["trusted":high,"uptime":uptime]))

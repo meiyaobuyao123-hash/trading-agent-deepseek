@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(dir=base) as folder:
  assert send('status')['state']=='ACTIVE'
  assert send('updates')['versions']==[]
  assert send('status',skew=True)['state']=='EXPIRED_WINDDOWN'
+ # A subsequent offline read must not silently reopen an expired license after rollback.
+ assert send('status')['state']=='EXPIRED_WINDDOWN'
  fixed=send('check',skew=True)
  assert fixed['online'] and fixed['state']=='ACTIVE'
  before=path.read_bytes()
