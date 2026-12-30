@@ -7,7 +7,7 @@ const retry=portalNotice.querySelector('button')!;
 retry.onclick=()=>location.reload();
 let unmount:(()=>void)|undefined;
 let stopped=false;
-function end(offline:boolean){
+function endBrowserSession(offline:boolean){
   if(stopped)return;
   stopped=true;
   unmount?.();
@@ -23,7 +23,7 @@ async function request(route:string, data?:unknown){
   if(data)headers.set('Content-Type','application/json');
   const r=await fetch('/api/'+route,{method:data?'POST':'GET',headers,
     credentials:'omit',cache:'no-store',redirect:'error',body:data?JSON.stringify(data):undefined});
-  if(r.status===401){end(false);throw Error('请从客户端重新打开');}
+  if(r.status===401){endBrowserSession(false);throw Error('请从客户端重新打开');}
   if(!r.ok)throw Error('请求被拒绝');
   return r;
 }
@@ -49,7 +49,7 @@ async function watch(){
     }
    }catch{ /* request() handles 401 synchronously */ }
    if(stopped)return;
-   if(retries++>=5)return end(true);
+   if(retries++>=5)return endBrowserSession(true);
    await new Promise(resolve=>setTimeout(resolve,1000));
   }
 }
@@ -59,7 +59,7 @@ async function boot(){
     const {token}=await (await request('login',{code:portalLoginCode})).json();
     localStorage.setItem(storage,token);
   }
-  if(!localStorage.getItem(storage))return end(false);
+  if(!localStorage.getItem(storage))return endBrowserSession(false);
   const {agent}=await (await request('bootstrap')).json();
   const frame=document.createElement('iframe');
   frame.title='Agent';frame.referrerPolicy='no-referrer';
@@ -76,5 +76,5 @@ async function boot(){
   },{authorization:async op=>{if(op!=='status')throw Error('请在客户端核对');return (await (await request('bootstrap')).json()).license},agentPane:frame,openAgentSettings:navigateAgent,openGuide:url=>window.open(url,'_blank','noopener,noreferrer')});
   await watch();
 }
-void boot().catch(()=>end(true));
+void boot().catch(()=>endBrowserSession(true));
 window.addEventListener('pageshow',e=>{if(e.persisted)location.reload()});

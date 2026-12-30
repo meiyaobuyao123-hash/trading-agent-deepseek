@@ -31,7 +31,7 @@ def check(runtime,web=None):
     require((ROOT/'trading-runtime/package.json').read_bytes()==(runtime/'trading/package.json').read_bytes(),'运行资源清单未同步')
     desktop=(ROOT/'frontend/app.js').read_text()
     browser=(web/'browser.js').read_text()
-    for start,end in [('function useAccounts(','var EXP_LIMIT = '),('var names = {','var EXP_LIMIT = '),('function Shell(','function mountTradingShell('),('function mount(call,','var navigateAgent =')]:
+    for start,end in [('// .build/resources/trading/pinned/ui.js','// frontend/shared.ts'),('function useAccounts(','// frontend/shared.ts'),('var names = {','// frontend/shared.ts'),('function Shell(','function mountTradingShell('),('function mount(call,','var navigateAgent =')]:
         left,right=extract(desktop,start,end),extract(browser,start,end)
         require(left==right,'两端组件或适配器不同')
         print(start.split('(')[0],hashlib.sha256(left.encode()).hexdigest())
@@ -53,6 +53,11 @@ def check(runtime,web=None):
         require((ROOT/'web'/path).read_bytes()==(web/path).read_bytes(),path+' 未同步')
     for path in ['style.css','fonts/Geist-Variable.woff2','fonts/GeistMono-Variable.woff2']:
         require((web/path).read_bytes()==(ROOT/'frontend'/('trading.css' if path=='style.css' else path)).read_bytes(),path+' 不一致')
+    face=ROOT/'frontend/typography'
+    require((web/'typography/v7.css').read_bytes()==(face/'字体.css').read_bytes(),'字体样式不同步')
+    def fontset(base):
+        return {f.name:hashlib.sha256(f.read_bytes()).digest() for f in (base/'files').iterdir() if f.is_file()}
+    require(len(fontset(face))==103 and fontset(face)==fontset(web/'typography'),'两端字库不一致')
     tool_path='harness/trading/trading-tools.mjs'
     tools=(runtime/tool_path).read_text()
     roster=re.search(r'const allow=\[([^\]]+)\]',tools)

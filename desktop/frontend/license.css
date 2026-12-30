@@ -38,3 +38,10 @@
 #license-gate .pg{font-family:MAActivation,"PingFang SC",sans-serif;-webkit-font-smoothing:antialiased}
 #license-gate .xs{font-size:12.5px;line-height:1.75}#license-gate .g4 i.cur:after{position:absolute}
 #license-gate .pg .ar .lt i{flex-shrink:0}
+#license-gate{background:var(--ground);font-family:'Noto Sans SC Variable',sans-serif;font-variant-numeric:tabular-nums}
+#license-gate .pg{margin:auto;min-height:100%}
+#license-gate .lc{border-radius:20px;background:radial-gradient(90% 130% at 100% 0,#4c80ff33,transparent),linear-gradient(#18243C,#0E172A);box-shadow:0 24px 40px -20px #0e172a70}
+#license-gate button.bt:enabled{border-radius:14px;background:linear-gradient(#3468ed,#184cd6);box-shadow:0 6px 14px -6px #1a56f080}
+#license-gate .m,#license-gate .m *{font-family:inherit}
+#license-gate :focus-visible{outline:3px solid var(--blue);outline-offset:4px}
+@media(max-width:740px){#license-gate .ac3{display:flex;flex-direction:column;gap:16px;padding:12px}#license-gate .al,#license-gate .ar{width:100%;min-width:0}}
