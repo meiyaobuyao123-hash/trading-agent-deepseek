@@ -36,6 +36,7 @@ mount(request=>invoke('trading',{request}),{
   ths:action=>invoke('trading',{request:{portal:action}}),
   status:()=>invokePortal('status'), open:async()=>{await invokePortal('openBrowser')}
 },{
+  ...(__M1_TEST__?{}:{authorization:(op:string)=>invoke<any>('authorization',{op})}),
   agentPane:loadingPane,
   ...(__M1_TEST__ ? {bindConnectionDialog:(open:(button:HTMLElement)=>void)=>{
     shellGlobals.testConnectionDialog=()=>{
@@ -77,3 +78,4 @@ mount(request=>invoke('trading',{request}),{
   openAgentSettings:navigateAgent,
   openGuide:url=>void invoke('open_guide',{url})
 });
+if(!__M1_TEST__){const {showLicenseGate}=await import('./entitlement');showLicenseGate()}

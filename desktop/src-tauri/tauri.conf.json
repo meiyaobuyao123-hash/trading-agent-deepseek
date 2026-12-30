@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MoneyAgent",
-  "version": "0.11.0",
-  "identifier": "com.wenruiwei.tradingagent.deepseek",
+  "version": "0.12.0",
+  "identifier": "com.wenruiwei.tradingagent.deepseek.licensetest",
   "build": {
     "frontendDist": "../frontend"
   },

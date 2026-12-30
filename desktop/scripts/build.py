@@ -137,6 +137,9 @@ def main():
     if platform.system() != 'Darwin' or platform.machine() != 'arm64':
         raise SystemExit('本脚本仅支持 Apple 芯片 macOS。')
     env = environment()
+    env['CARGO_NET_OFFLINE']='true'
+    if os.environ.get('MONEYAGENT_SALE'):
+        raise SystemExit('禁止使用测试身份、公钥或回环体验地址对外发行。')
     resources=BUILD/'resources'
     if arguments.negative_method:
         with tempfile.TemporaryDirectory(dir=BUILD) as temporary:
@@ -172,6 +175,7 @@ def main():
         node = prepare(env)
     importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached)
     parity(resources)
+    subprocess.run(['python3','-B',ROOT/'scripts/prepare-license.py'],check=True)
     if arguments.prepare_only:
         return
     run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'build', '--target', 'aarch64-apple-darwin', '--bundles', 'app', '--no-sign', '--no-binary-patching', '--ci', '--', '--locked'], env)

@@ -30,7 +30,7 @@ impl Broker {
         let mut entry=resources.join("runtime/trading/pinned/broker.mjs");
         #[cfg(feature="m1-test")]
         { entry = crate::test_isolation::LAUNCH.get().expect("isolated launch").broker.clone(); }
-        let mut child=Command::new(node).arg(entry).arg(data).arg("com.wenruiwei.tradingagent.deepseek").arg(package.join("exchange-helper"))
+        let mut child=Command::new(node).arg(entry).arg(data).arg(env!("MONEYAGENT_BUNDLE")).arg(package.join("exchange-helper"))
             .env_clear().env("PATH","/usr/bin:/bin").env("LANG","zh_CN.UTF-8").env("TMPDIR",data.join("tmp"))
             .current_dir(data.join("workspace")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0)
             .spawn().map_err(|_|"无法启动交易所只读服务".to_string())?;
@@ -99,7 +99,7 @@ impl Broker {
         self.pending.lock().unwrap().clear();
     }
 }
-fn local(webview:&Webview)->Result<(),String>{
+pub(crate) fn local(webview:&Webview)->Result<(),String>{
     let url=webview.url().map_err(|_|"页面身份无效")?;
     let allowed=webview.label()=="shell" || cfg!(feature="m1-test")&&webview.label()=="automation";
     if !allowed || url.scheme()!="tauri" || url.host_str()!=Some("localhost"){return Err("此页面不能访问交易所服务".into());}
@@ -162,6 +162,7 @@ pub fn chat_bounds(window:&tauri::Window)->Result<(tauri::LogicalPosition<f64>,t
 pub fn agent_layout(webview:Webview,visible:bool,rect:AgentRect)->Result<(),String>{
     local(&webview)?;
     if webview.label()!="shell" {return Err("仅外壳页面可调整聊天区域".into());}
+    let visible=visible&&crate::license::visible(&crate::license::current());
     let app=webview.app_handle();
     let size=window_size(&webview.window())?;
     let insets=rect.checked(size.width,size.height)?;

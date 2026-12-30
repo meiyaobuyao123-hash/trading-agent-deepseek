@@ -23,6 +23,8 @@ pub struct Channel {
     seq: u64,
     target: Option<PathBuf>,
     status: Arc<Mutex<Value>>,
+    // Keep both agent ends alive in the supervisor when the chat window shuts down.
+    _strategy_guard:Option<(PipeWriter,PipeReader)>,
     reader: PipeReader,
     writer: PipeWriter,
     broker: Option<Child>,
@@ -63,6 +65,7 @@ impl Channel {
     pub fn attach_at(command: &mut Command, target: Option<PathBuf>) -> io::Result<Self> {
         let (reader, request) = io::pipe()?;
         let (response, writer) = io::pipe()?;
+        let guard=if target.is_none(){Some((request.try_clone()?,response.try_clone()?))}else{None};
         wire(
             command,
             if target.is_some() { 5 } else { 3 },
@@ -73,6 +76,7 @@ impl Channel {
             target,
             summary:None, strategy_path:None, quotes:None, pending:Default::default(), seq:0,
             status: Arc::new(Mutex::new(json!({"state":"checking"}))),
+            _strategy_guard:guard,
             reader,
             writer,
             broker: None,
@@ -94,6 +98,17 @@ impl Channel {
         writeln!(pipe,"{}",msg).map_err(|_|"策略服务已断开")?;
         wait.insert(self.seq,tx);
         Ok((self.seq,rx))
+    }
+    pub fn entitlement(&mut self,ticket:&Value){
+        if self.target.is_some() {
+            if let Some(stdin)=self.broker.as_mut().and_then(|c|c.stdin.as_mut()){
+                let _=writeln!(stdin,"{}",json!({"host":"modules","value":ticket["features"]}));
+            }
+        }else if ticket["device"].is_string(){
+            if let Some(stdin)=self.broker.as_mut().and_then(|c|c.stdin.as_mut()){
+                let _=writeln!(stdin,"{}",json!({"host":"ticket","value":ticket}));
+            }
+        }
     }
     pub fn on_resume(&mut self){
         if let Some(stdin)=self.broker.as_mut().and_then(|c|c.stdin.as_mut()){
@@ -162,11 +177,15 @@ impl Channel {
         command.arg(entry);
         if let Some(root)=&self.strategy_path{
             command.arg(root);
+            #[cfg(not(any(test,feature="m1-test")))]
+            command.env("MONEYAGENT_TICKET",crate::license::current().to_string());
             if !cfg!(feature="m1-test") && !root.ends_with("diagnostics") {command.env("MONEYAGENT_STREAM","public");}
         }
         if let Some(root) = &self.target {
+            #[cfg(not(any(test,feature="m1-test")))]
+            command.env("MONEYAGENT_MODULES",crate::license::current()["features"].to_string());
             command.arg(root);
-            if cfg!(feature = "m1-test") || root.ends_with("diagnostics") {
+            if cfg!(feature = "m1-test") || env!("MONEYAGENT_BUNDLE").ends_with(".licensetest") || root.ends_with("diagnostics") {
                 command.arg("isolated");
             }
         }
@@ -287,6 +306,14 @@ impl Drop for Channel {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agent_disconnect_keeps_strategy_fifo_alive() {
+        let mut c = Command::new("/usr/bin/true");
+        let chan = Channel::attach(&mut c).unwrap();
+        drop(c);
+        let mut fd=libc::pollfd{fd:chan.reader.as_raw_fd(),events:libc::POLLIN,revents:0};
+        assert_eq!(unsafe{libc::poll(&mut fd,1,10)},0,"strategy must survive EOF");
+    }
     use super::*;
     #[test]
     fn restart_budget_keeps_same_anonymous_pipes() {

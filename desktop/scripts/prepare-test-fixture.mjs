@@ -22,6 +22,7 @@ const end=pos(source,'switch operation {');
 if (!(start<panel && panel<pos(source,marker) && pos(source,marker)<end))throw Error('助手结构变化');
 for (const op of ['get','put','delete']) pos(source,'case "' + op + '":');
 const fixture=(source.slice(0,start)+source.slice(panel,end)+'finish(["ok": false], 1)\n')
+ .replace('guard ["com.wenruiwei.tradingagent.claude", "'+testID.slice(0,-5)+'"].contains(bundle)', 'guard bundle=="'+testID.slice(0,-5)+'.licensetest"')
  .replace('import Security\n','')
  .replace(marker,marker+`
  DispatchQueue.main.asyncAfter(deadline:.now()+0.2){

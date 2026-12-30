@@ -1,4 +1,8 @@
 fn main() {
+    let manifest=std::fs::read_to_string("tauri.conf.json").unwrap();
+    let name=manifest.lines().find(|l| l.trim_start().starts_with("\"identifier\":")).unwrap().split('"').nth(3).unwrap();
+    assert!(name.ends_with(".licensetest"),"拒绝用体验服务构建销售版本");
+    println!("cargo:rustc-env=MONEYAGENT_BUNDLE={name}");
     #[cfg(not(feature = "m1-test"))]
     {
         let source = "src/browser.m";

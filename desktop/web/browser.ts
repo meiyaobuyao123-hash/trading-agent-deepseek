@@ -73,7 +73,7 @@ async function boot(){
     strategy:input=>rpc('action',{name:'strategy',input}),
     ths:name=>rpc('action',{name}),
     handoff:async entry=>{await rpc('action',{name:entry.replace?'replace':'connect',entry})}
-  },{agentPane:frame,openAgentSettings:navigateAgent,openGuide:url=>window.open(url,'_blank','noopener,noreferrer')});
+  },{authorization:async op=>{if(op!=='status')throw Error('请在客户端核对');return (await (await request('bootstrap')).json()).license},agentPane:frame,openAgentSettings:navigateAgent,openGuide:url=>window.open(url,'_blank','noopener,noreferrer')});
   await watch();
 }
 void boot().catch(()=>end(true));

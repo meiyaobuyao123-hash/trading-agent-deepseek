@@ -1,4 +1,5 @@
 mod trading;
+mod license;
 mod market;
 mod portal;
 mod links;
@@ -223,6 +224,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
                 }
             } else { return Ok(()); }
         }
+        if !license::visible(&license::current()){return Ok(())}
         if let Ok(bytes) = fs::read(&descriptor_path) {
             let descriptor: Descriptor = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
             let url = validate_descriptor(&descriptor, &launch_id, pid, &node, &workspace)?;
@@ -249,6 +251,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     while !state.stopping.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(500));
         let now=SystemTime::now();
+        if !license::visible(&license::current()){break;}
         let resumed=now.duration_since(heartbeat).map_or(true,|elapsed|elapsed>Duration::from_secs(15));
         heartbeat=now;
         if let Some(m)=state.data_market.lock().unwrap().as_mut(){m.poll(&node,&resources);}
@@ -328,7 +331,7 @@ fn main() {
     #[cfg(feature="m1-test")]
     let builder=builder.plugin(tauri_plugin_wdio::init()).plugin(tauri_plugin_wdio_webdriver::init()).invoke_handler(tauri::generate_handler![trading::trading,trading::agent_layout,trading::open_guide,trading::test_agent_status]);
     #[cfg(not(feature="m1-test"))]
-    let builder=builder.invoke_handler(tauri::generate_handler![trading::trading,trading::agent_layout,trading::open_guide]);
+    let builder=builder.invoke_handler(tauri::generate_handler![trading::trading,trading::agent_layout,trading::open_guide,license::authorization]);
     let app=builder
         .setup(|app| {
             let data = data_path(app.handle()); private_directory(&data)?;
@@ -343,6 +346,8 @@ fn main() {
                 std::fs::OpenOptions::new().write(true).create_new(true).open(trading.join("connections.json"))?
                     .write_all(br#"{"schemaVersion":1,"connections":[],"settings":{"appearance":"dark"},"snapshots":[]}"#)?;
             }
+            #[cfg(not(feature="m1-test"))]
+            if let Err(e)=license::invoke(app.handle(),"status",None){eprintln!("本机授权尚不可用：{e}");}
             app.manage(portal::Portal::new());
             app.manage(trading::Broker::start(&resources,&data)?);
             let state=Arc::new(DesktopState{child:Mutex::new(None),data_market:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
@@ -391,7 +396,53 @@ fn main() {
                 if let (Some(page),Some(shell))=(page,app.get_webview("shell")){let _=shell.eval(format!("window.dispatchEvent(new CustomEvent('trading:navigate',{{detail:{}}}))",serde_json::to_string(page).unwrap()));}
             });
             let handle=app.handle().clone();
-            thread::spawn(move||{if let Err(error)=launch(handle.clone(),state.clone(),data.clone(),resources){if !state.stopping.load(Ordering::SeqCst){show_error(&handle,&error,&data.join("logs"));if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}drop(state.public_market.lock().unwrap().take());drop(state.data_market.lock().unwrap().take());}}});
+            #[cfg(not(feature="m1-test"))]
+            license::schedule(handle.clone(),state.clone());
+            thread::spawn(move||{
+                while !state.stopping.load(Ordering::SeqCst){
+                    if !license::visible(&license::current()){
+                        let mut pipes=Command::new(resources.join("runtime/node/bin/node"));
+                        if matches!(license::current()["state"].as_str(),Some("EXPIRED_WINDDOWN"|"WINDDOWN")){
+                            // No Harness on cold expiry. Keep only the simulator available for protective actions.
+                            let mut m=match market::Channel::attach(&mut pipes){Ok(m)=>m,Err(_)=>break};
+                            m.strategy_path=Some(data.clone());
+                            if m.start(&resources.join("runtime/node/bin/node"),&resources).is_err(){break}
+                            *state.public_market.lock().unwrap()=Some(m);
+                        }
+                        let mode=license::current()["state"].clone();
+                        while !state.stopping.load(Ordering::SeqCst)&&mode==license::current()["state"]{
+                            if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&resources.join("runtime/node/bin/node"),&resources);}
+                            thread::sleep(Duration::from_millis(250));
+                        }
+                        drop(state.public_market.lock().unwrap().take());
+                        continue
+                    }
+                    if let Err(error)=launch(handle.clone(),state.clone(),data.clone(),resources.clone()){
+                        if !state.stopping.load(Ordering::SeqCst){
+                            show_error(&handle,&error,&data.join("logs"));
+                            if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}
+                            drop(state.public_market.lock().unwrap().take());drop(state.data_market.lock().unwrap().take());
+                        }
+                        break
+                    }
+                    if !state.stopping.load(Ordering::SeqCst){
+                        if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}
+                        if let Some(agent)=handle.get_webview("agent"){let _=agent.close();}
+                        handle.state::<Arc<portal::Portal>>().stop();
+                        state.agent_ready.store(false,Ordering::SeqCst);
+                        state.bootstrap_retried.store(false,Ordering::SeqCst);
+                        *state.bootstrap_url.lock().unwrap()=None;
+                        state.port.store(0,Ordering::SeqCst);
+                        // Retain the strategy supervisor while winding down, including during restart.
+                        drop(state.data_market.lock().unwrap().take());
+                        while !state.stopping.load(Ordering::SeqCst)&&!license::visible(&license::current()){
+                            if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&resources.join("runtime/node/bin/node"),&resources);}
+                            thread::sleep(Duration::from_millis(250));
+                        }
+                        drop(state.public_market.lock().unwrap().take());drop(state.data_market.lock().unwrap().take());
+                    }
+                }
+            });
             Ok(())
         }).on_window_event(|window,event|{
             if let tauri::WindowEvent::CloseRequested{api,..}=event{

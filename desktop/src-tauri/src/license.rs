@@ -1,0 +1,124 @@
+// Only the native shell invokes this command. Neither web entry nor Harness receives a signed ticket.
+use std::{io::Write,process::{Command,Stdio},sync::{Arc,Mutex},time::{Duration,Instant,SystemTime,UNIX_EPOCH}};
+use tauri::{AppHandle,Manager,Webview};
+use serde_json::{Value,json};
+use crate::DesktopState;
+
+static LAST:Mutex<Option<(Value,Instant)>>=Mutex::new(None);
+static CHECK:Mutex<()>=Mutex::new(());
+fn epoch()->u64{ SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64 }
+fn restricted()->Value{json!({"state":"UNACTIVATED","features":[],"offlineUntil":0,"floor":0,"deadline":null})}
+pub fn visible(t:&Value)->bool{matches!(t["state"].as_str(), Some("CLOCK"|"STALE"|"UNSAFE"|"ACTIVE"))}
+pub fn access(t:&Value,op:&str)->bool{
+ t["state"]=="ACTIVE" || matches!(op,"events"|"seen"|"list"|"paper"|"pause"|"pauseAll"|"stop"|"flatten"|"cancelPending"|"discard")||
+ (op=="publicStatus" && visible(t))
+}
+fn advance(mut t:Value,now:u64,elapsed:u64)->Value{
+ if !visible(&t){return t}
+ let high=t["floor"].as_u64().unwrap_or(0).saturating_add(elapsed);
+ // Ignore a pre-existing forward skew after receiving a freshly signed clock.
+ let skew=t["verifiedWall"].as_u64().unwrap_or(0).saturating_sub(t["floor"].as_u64().unwrap_or(0));
+ let effective=if t["online"]==true&&skew>300000{high.max(now.saturating_sub(skew))}else{high.max(now)};
+ if t.get("verifiedWall").is_some(){t["verifiedWall"]=json!(effective.saturating_add(skew))}
+ t["floor"]=json!(effective);
+ if t["deadline"].as_u64().is_some_and(|d|d<=effective){t["state"]=json!("EXPIRED_WINDDOWN")}
+ else if now.saturating_add(600000)<high{t["state"]=json!("CLOCK")}
+ else if effective>=t["offlineUntil"].as_u64().unwrap_or(0){t["state"]=json!("STALE")}
+ t
+}
+pub fn current()->Value{
+ #[cfg(feature="m1-test")]
+ return json!({"state":"ACTIVE","features":["binance","cn_stock","futu"]});
+ #[cfg(not(feature="m1-test"))]
+ {
+ let mut lock=LAST.lock().unwrap();
+ let Some((t,stamp))=lock.as_mut() else{return restricted()};
+ let now=epoch();
+ let updated=advance(t.clone(),now,stamp.elapsed().as_millis() as u64);
+ if now>t["floor"].as_u64().unwrap_or(0)+stamp.elapsed().as_millis() as u64 {
+  *t=updated.clone();*stamp=Instant::now();
+ }
+ updated
+ }
+}
+pub fn invoke(app:&AppHandle,op:&str,code:Option<String>)->Result<Value,String>{
+ let _lock=CHECK.lock().map_err(|_|"授权核对被中断")?;
+ if !app.config().identifier.ends_with(".licensetest"){return Err("此构建仅限独立测试标识".into())}
+ let folder=crate::data_path(app).join("license");
+ crate::private_directory(&folder).map_err(|_|"无法打开授权目录")?;
+ let helper=app.path().resource_dir().map_err(|_|"资源目录不可用")?.join("runtime/license-helper");
+ let mut p=Command::new(helper).arg(folder).env_clear().env("PATH","/usr/bin:/bin")
+  .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_|"无法启动授权服务")?;
+ let msg=serde_json::to_vec(&json!({"op":op,"code":code})).map_err(|_|"请求错误")?;
+ if p.stdin.take().unwrap().write_all(&msg).is_err(){let _=p.wait();return Err("授权服务中断".into())}
+ let output=p.wait_with_output().map_err(|_|"授权服务不可用")?;
+ let t:Value=serde_json::from_slice(&output.stdout).map_err(|_|"无法核对授权，请检查本机服务")?;
+ if !output.status.success(){return Err(t["error"].as_str().unwrap_or("未能核对授权").into())}
+ if op!="updates"{
+  *LAST.lock().unwrap()=Some((t.clone(),Instant::now()));
+  if let Some(s)=app.try_state::<Arc<DesktopState>>(){
+   if let Some(m)=s.public_market.lock().unwrap().as_mut(){m.entitlement(&t)}
+   if let Some(m)=s.data_market.lock().unwrap().as_mut(){m.entitlement(&t)}
+  }
+ }
+ Ok(t)
+}
+pub fn display(t:Value)->Value{
+ json!({"state":t["state"],"deadline":t["deadline"],"online":t["online"],"versions":t["versions"],"notice":t["notice"],"offlineUntil":t["offlineUntil"]})
+}
+#[tauri::command]
+pub async fn authorization(webview:Webview,op:String,code:Option<String>)->Result<Value,String>{
+ crate::trading::local(&webview)?;
+ if webview.label()=="shell"&&matches!(op.as_str(),"purchase"|"recover"|"licenses"){
+  Command::new("/usr/bin/open").arg(format!("http://127.0.0.1:41871/{op}")).spawn().map_err(|_|"请先打开本机体验服务")?;
+  return Ok(display(current()))
+ }
+ if webview.label()!="shell"||!matches!(op.as_str(),"activate"|"status"|"check"|"updates")||code.as_ref().is_some_and(|s|s.len()>100){return Err("无效授权请求".into())}
+ if op=="status"{return Ok(display(current()))}
+ let app=webview.app_handle().clone();
+ tauri::async_runtime::spawn_blocking(move||invoke(&app,&op,code).map(display)).await.map_err(|_|"授权服务中断".to_string())?
+}
+pub fn schedule(app:AppHandle,state:Arc<DesktopState>){
+ std::thread::spawn(move||{
+  let mut fail=0usize;let mut last=String::new();let mut due=epoch();
+  while !state.stopping.load(std::sync::atomic::Ordering::SeqCst){
+   let t=current();let mode=t["state"].as_str().unwrap_or_default();
+   if mode!=last{
+    last=mode.to_string();
+    if let Some(shell)=app.get_webview("shell"){let _=shell.eval("window.dispatchEvent(new Event('license-change'))");}
+    if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.entitlement(&t)}
+    if mode=="EXPIRED_WINDDOWN"{due=0}
+   }
+   if epoch()>=due&&(mode!="UNACTIVATED"||t["recoverable"]==true)&&mode!="OTHER_MAC"{
+    let success=invoke(&app,"check",None).is_ok_and(|v|v["online"]==true);
+    let seconds=if success{fail=0;79200+epoch()%14400}else{let d=[300,1800,7200][fail.min(2)];fail+=1;d};
+    due=epoch()+seconds*1000;
+    if success&&visible(&current()){let _=invoke(&app,"updates",None);}
+   }
+   std::thread::sleep(Duration::from_secs(1));
+  }
+ });
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn enforcement(){
+  for state in ["DAMAGED","UNACTIVATED","OTHER_MAC","WINDDOWN","ENDED","EXPIRED_WINDDOWN","EXPIRED","CLOCK","STALE","UNSAFE","ACTIVE"]{
+   let t=json!({"state":state});
+   for op in ["stop","pause","flatten","cancelPending"]{assert!(access(&t,op));}
+   for op in ["confirm","resume","resetPaper","limits","switch","unknown"]{assert_eq!(access(&t,op),state=="ACTIVE");}
+  }
+ }
+ #[test]fn recovered_anchor(){
+  let v=json!({"state":"ACTIVE","floor":1000000,"deadline":2000000,"offlineUntil":1700000,"online":true,"verifiedWall":999000000});
+  assert_eq!(advance(v.clone(),999001000,1000)["state"],"ACTIVE");
+  assert_eq!(advance(v,999001000,1000000)["state"],"EXPIRED_WINDDOWN");
+ }
+ #[test]fn clock_and_expiry(){
+  let a=json!({"state":"ACTIVE","floor":1000000,"deadline":2000000,"offlineUntil":1700000});
+  assert_eq!(advance(a.clone(),1,1)["state"],"CLOCK");
+  assert_eq!(advance(a.clone(),1700000,1)["state"],"STALE");
+  assert_eq!(advance(a.clone(),1,1000000)["state"],"EXPIRED_WINDDOWN");
+  assert_eq!(advance(a,2000000,0)["state"],"EXPIRED_WINDDOWN");
+ }
+}

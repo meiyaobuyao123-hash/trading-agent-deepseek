@@ -225,7 +225,7 @@ impl Portal {
             "bootstrap" => {
                 return (
                     200,
-                    json!({"agent":app.state::<Arc<DesktopState>>().bootstrap_url.lock().unwrap().as_ref().map(|u|u.as_str())}),
+                    json!({"license":crate::license::display(crate::license::current()),"agent":app.state::<Arc<DesktopState>>().bootstrap_url.lock().unwrap().as_ref().map(|u|u.as_str())}),
                 )
             }
             "trading" => {
@@ -361,6 +361,7 @@ pub fn strategy_action(app:&AppHandle,input:&Value)->Result<Value,String>{
     strategy_origin(app,input,"desktop")
 }
 fn strategy_origin(app:&AppHandle,input:&Value,via:&str)->Result<Value,String>{
+    if !crate::license::access(&crate::license::current(),input["op"].as_str().unwrap_or_default()){return Err("授权受限，请先核对或续费。仍可停止策略、模拟平仓。".into())}
     if !valid_decision(input){return Err("无效操作".into())}
     let mut payload=input.clone();payload["via"]=json!(via);
     let state=app.state::<Arc<DesktopState>>();

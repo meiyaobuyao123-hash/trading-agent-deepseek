@@ -8,7 +8,6 @@ pattern = re.compile(re.escape(ident)+r'(?!\.test(?:$|[^\w.-]))', re.I)
 exceptions = {
     ('desktop/scripts/test_paths.py', "root = SUPPORT / '"+ident+"'"): '隔离-10 只读取目录元数据',
     ('desktop/src-tauri/src/trading.rs', 'let data = home.join("Library/Application Support/'+ident+'");'): '隔离-6 正式路径的纯字符串断言',
-    ('desktop/src-tauri/src/trading.rs', 'let mut child=Command::new(node).arg(entry).arg(data).arg("'+ident+'").arg(package.join("exchange-helper"))'): '隔离-7 宿主原有的 Broker 产品标识',
     ('core/scripts/keychain-roundtrip.mjs',"['deepseek','"+ident+"',path.join(parent,'deepseek-agent/desktop/.build/resources/trading/node_modules/@trading-agent/trading-core/dist/exchange-helper')]]){"): '历史原生组件随机项测试，独立套件不运行跨产品脚本',
     ('core/scripts/release-broker-deepseek.mjs',"const client=new BrokerClient(node,fixtureBroker,data,'"+ident+"','unused');"): '隔离-7 仅传给合成 Broker 的标识',
     ('core/packages/core/test/native.test.ts',"const c=new NativeCredentials('/synthetic','"+ident+"');"): '仅在模拟进程中断言原生协议',

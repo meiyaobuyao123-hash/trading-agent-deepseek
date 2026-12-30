@@ -112,8 +112,8 @@ def verify():
     assert [s for s in host.splitlines() if not s.startswith('//')]==['export function apply() {}']
     assert 'scripts' not in json.loads((bundle/'trading/brand/package.json').read_bytes())
     info=plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
-    assert info['CFBundleIdentifier']+'.test'==TEST_ID
-    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.11.0'
+    assert info['CFBundleIdentifier']==TEST_ID.removesuffix('.test')+'.licensetest'
+    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.12.0'
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
     assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'
