@@ -139,6 +139,8 @@ func request(_ route:String,_ body:Object,_ key:Signing.PrivateKey,_ correction:
 }
 func run()async throws -> Object{
  let action=try parse(FileHandle.standardInput.readDataToEndOfFile())
+ guard let clientVersion=action["version"] as? String,
+       clientVersion.range(of:"^[0-9]{1,6}[.][0-9]{1,6}[.][0-9]{1,6}$",options:.regularExpression) != nil else {throw Failure.invalid}
  let dir=URL(fileURLWithPath:CommandLine.arguments[1],isDirectory:true)
  let dev=try machine(), db=Storage(dir:dir,device:dev)
  let local=dir.appendingPathComponent("pass.json")

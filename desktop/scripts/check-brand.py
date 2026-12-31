@@ -80,7 +80,7 @@ def market_inventory(path):
     marker=b'- id: agent-preset-registry'
     assert (path/patch).read_bytes()==(base/patch).read_bytes().replace(marker,b"- id: session-search-sqlite\n  config:\n    indexPath: ':memory:'\n    warmup: true\n"+marker)
     assert json.loads((path/'node_modules/@deepseek-ai/dsh/package.json').read_bytes())['version']=='0.4.0-rc.1'
-    print('0.14.0 verified registry + staged files',len(current),'only trading-tools and brand/client differ from 0.10.0')
+    print('MoneyAgent verified registry + staged files',len(current),'only trading-tools and brand/client differ from 0.10.0')
     print('0.2.3 Harness identical 43467, updated entry + preset, added trading-tools')
     return previous
 
@@ -120,7 +120,7 @@ def verify(personal=False):
     assert 'scripts' not in json.loads((bundle/'trading/brand/package.json').read_bytes())
     info=plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
     assert info['CFBundleIdentifier']==TEST_ID.removesuffix('.test')+('' if personal else '.licensetest')
-    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.14.0'
+    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']==json.loads((Path(__file__).resolve().parents[1]/'src-tauri/tauri.conf.json').read_text())['version']
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
     assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')==digest(DESKTOP/'assets/MoneyAgent.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'

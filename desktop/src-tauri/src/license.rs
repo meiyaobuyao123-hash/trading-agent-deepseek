@@ -60,7 +60,7 @@ pub fn invoke(app:&AppHandle,op:&str,code:Option<String>)->Result<Value,String>{
  let helper=app.path().resource_dir().map_err(|_|"资源目录不可用")?.join("runtime/license-helper");
  let mut p=Command::new(helper).arg(folder).env_clear().env("PATH","/usr/bin:/bin")
   .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_|"无法启动授权服务")?;
- let msg=serde_json::to_vec(&json!({"op":op,"code":code})).map_err(|_|"请求错误")?;
+ let msg=serde_json::to_vec(&json!({"op":op,"code":code,"version":app.package_info().version.to_string()})).map_err(|_|"请求错误")?;
  if p.stdin.take().unwrap().write_all(&msg).is_err(){let _=p.wait();return Err("授权服务中断".into())}
  let output=p.wait_with_output().map_err(|_|"授权服务不可用")?;
  let mut t:Value=serde_json::from_slice(&output.stdout).map_err(|_|"无法核对授权，请检查本机服务")?;

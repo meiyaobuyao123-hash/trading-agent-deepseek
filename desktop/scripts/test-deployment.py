@@ -10,7 +10,7 @@ from unittest.mock import patch
 import deployment as d
 
 def fake_app(folder, version):
-    (folder/'Contents').mkdir(parents=True)
+    (folder/'Contents').mkdir(parents=True, exist_ok=True)
     (folder/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(
         CFBundleName='MoneyAgent', CFBundleIdentifier=d.IDENT, CFBundleShortVersionString=version)))
 
@@ -148,6 +148,11 @@ class Deploy(unittest.TestCase):
             quit_app.assert_not_called()
         self.assertEqual(d.inventory(self.data),self.before)
         self.assertFalse(list(self.base.glob('data.backup-*')))
+    def test_0140(self):self.cycle('0.14.0')
+    def test_personal_cycle(self):
+        with patch.object(d,'IDENT',d.IDENT.removesuffix('.licensetest')):
+            fake_app(self.new,d.VERSION)
+            self.cycle('0.4.1')
     def test_0110(self):self.cycle('0.11.0')
     def test_041(self):self.cycle('0.4.1')
     def test_0100(self):self.cycle('0.10.0')

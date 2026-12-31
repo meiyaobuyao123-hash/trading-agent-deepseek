@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_bytes())
 IDENT = MANIFEST['identifier']
 VERSION = MANIFEST['version']
-SUPPORTED = ('0.4.1', '0.9.0', '0.10.0', '0.11.0')
+SUPPORTED = ('0.4.1', '0.9.0', '0.10.0', '0.11.0', '0.14.0')
 APP = Path('/Applications/MoneyAgent.app')
 DATA = Path.home() / 'Library/Application Support' / IDENT
 
@@ -231,6 +231,7 @@ def rollback(suffix):
 if __name__ == '__main__':
     os.umask(0o077)
     p = argparse.ArgumentParser(description='只在审查通过且用户明确批准安装或退回时使用')
+    p.add_argument('--personal',action='store_true',help='使用个人版应用标识与数据目录')
     cmd = p.add_subparsers(dest='command', required=True)
     i = cmd.add_parser('install')
     i.add_argument('dmg', type=Path)
@@ -240,6 +241,11 @@ if __name__ == '__main__':
     r.add_argument('suffix')
     r.add_argument('--confirm-rollback', action='store_true', required=True)
     args = p.parse_args()
+    if args.personal:
+        require(IDENT.endswith('.licensetest'), '配置缺少体验标识')
+        IDENT = IDENT.removesuffix('.licensetest')
+        require(IDENT == 'com.wenruiwei.tradingagent.deepseek', '个人版应用标识不符')
+        DATA = DATA.with_name(IDENT)
     if args.command == 'rollback':
         rollback(args.suffix)
     else:

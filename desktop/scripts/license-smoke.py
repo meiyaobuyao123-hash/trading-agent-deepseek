@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(dir=base) as folder:
    import time
    env['SIMULATE_WALL_MS']=str(int(time.time()*1000)+370*86400000)
   if second:env['FIXTURE_UUID']='00000000-0000-1000-8000-0123456789BC'
-  r=subprocess.run([d/'.build/test-lease',folder],env=env,input=json.dumps(x).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15)
+  r=subprocess.run([d/'.build/test-lease',folder],env=env,input=json.dumps(dict(x,version="0.14.1")).encode(),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15)
   assert (r.returncode!=0)==invalid,op
   return json.loads(r.stdout)
  assert send('status')['state']=='UNACTIVATED'

@@ -200,6 +200,10 @@ def main():
     app = ROOT / 'target/aarch64-apple-darwin/release/bundle/macos' / (app_name + '.app')
     importlib.import_module('check-brand').verify(arguments.personal)
     parity(app/'Contents/Resources/runtime')
+    if arguments.personal:
+        helper=app/'Contents/Resources/runtime/license-helper'
+        if helper.read_bytes()!=(BUILD/'pinned-helpers/license-helper').read_bytes():
+            raise SystemExit('打包后授权助手发生变化')
     binary=(app/'Contents/MacOS/deepseek-harness-desktop').read_bytes()
     if any(flag in binary for flag in (b'--m1-test-data',b'--m1-test-broker',b'DSH_TEST_PIPE')):
         raise SystemExit('发行包含测试入口')

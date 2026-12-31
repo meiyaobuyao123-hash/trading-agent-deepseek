@@ -13,7 +13,7 @@ def identity(path):
 old=Path('/Applications/MoneyAgent.app')
 from test_paths import RELEASE as new
 ident,version=identity(old)
-assert old.resolve()==old and ident==identity(new)[0]=='com.wenruiwei.tradingagent.deepseek' and version=='0.4.1' and identity(new)[1]=='0.14.0'
+assert old.resolve()==old and ident==identity(new)[0]=='com.wenruiwei.tradingagent.deepseek' and version=='0.4.1' and identity(new)[1]=='0.14.1'
 src=Path.home()/'Library/Application Support'/ident
 assert src.resolve(strict=True)==src and src.stat().st_uid==os.getuid()
 def meta(p):

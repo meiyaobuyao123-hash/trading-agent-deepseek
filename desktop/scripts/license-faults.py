@@ -29,7 +29,7 @@ def call(op,offset=0):
  if op=='activate':body['code']=json.loads((root/'trial.json').read_bytes())['annual']
  env={'PATH':'/usr/bin:/bin','TZ':'Pacific/Auckland','LANG':'en_US.UTF-8'}
  if offset:env['SIMULATE_WALL_MS']=str(int(time.time()*1000+offset*3600000))
- result=subprocess.run([app,d],env=env,input=json.dumps(body).encode(),capture_output=True,timeout=17)
+ result=subprocess.run([app,d],env=env,input=json.dumps(dict(body,version="0.14.1")).encode(),capture_output=True,timeout=17)
  assert result.returncode==0,op
  return json.loads(result.stdout)
 stage('smoke')

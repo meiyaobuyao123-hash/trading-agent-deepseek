@@ -78,7 +78,7 @@ def activate(second=False):
  if second:e['FIXTURE_UUID']='00000000-0000-1000-8000-0123456789BC'
  d=lic
  if second:d=data/'peer';d.mkdir(mode=0o700)
- r=subprocess.run([helper,d],input=json.dumps(dict(op='activate',code=json.loads((q/'trial.json').read_bytes())['annual'])).encode(),env=e,capture_output=True,timeout=25)
+ r=subprocess.run([helper,d],input=json.dumps(dict(op='activate',version='0.14.1',code=json.loads((q/'trial.json').read_bytes())['annual'])).encode(),env=e,capture_output=True,timeout=25)
  a=json.loads(r.stdout)
  if second:assert r.returncode and '其他设备' in a.get('error','')
  else:assert r.returncode==0 and a['state']=='ACTIVE'

@@ -8,7 +8,7 @@ site=Path(sys.argv[1]).resolve(strict=True)
 def run(cmd, **kw):
  return subprocess.run(cmd, check=True, capture_output=True, timeout=40, **kw).stdout
 def issue(op,program,folder,other=False):
- cmd={"op":op}
+ cmd={"op":op,"version":program.name}
  if op=="activate":
   cmd["code"]=json.loads((issuer/'trial.json').read_bytes())['annual']
  env={"PATH":"/usr/bin:/bin"}
@@ -29,10 +29,10 @@ with tempfile.TemporaryDirectory(prefix='ma14-test-',dir='/private/tmp') as temp
  pub=json.loads((issuer/'testing-public.json').read_bytes())
  assert sorted(pub)==['main','next','update']
  def compile_helper(legacy):
-  ver='0.13.0' if legacy else '0.14.0'
+  ver='0.13.0' if legacy else '0.14.1'
   service='com.wenruiwei.tradingagent.deepseek'+('.licensetest' if legacy else '')+'.license-v2'
   pins=root/'Pins.swift'
-  pins.write_text('let publicKeys:[String:String]=['+','.join(json.dumps(k)+':'+json.dumps(v) for k,v in pub.items())+']\nlet testService='+json.dumps(service)+'\nlet clientVersion='+json.dumps(ver)+'\n')
+  pins.write_text('let publicKeys:[String:String]=['+','.join(json.dumps(k)+':'+json.dumps(v) for k,v in pub.items())+']\nlet testService='+json.dumps(service)+('\nlet clientVersion='+json.dumps(ver) if legacy else '')+'\n')
   swift=root/'License.swift'
   swift.write_bytes(run(['git','show','0f6713a:desktop/license/License.swift'],cwd=desktop) if legacy else (desktop/'license/License.swift').read_bytes())
   exe=root/ver
