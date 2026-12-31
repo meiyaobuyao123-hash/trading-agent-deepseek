@@ -41,9 +41,10 @@ mount(request=>invoke('trading',{request}),{
   status:()=>invokePortal('status'), open:async()=>{await invokePortal('openBrowser')}
 },{
   ...(__M1_TEST__?{}:{...(typeof __MA_TRADE__!=='undefined'&&__MA_TRADE__?{
-    trade:(op:string)=>op==='status'?invoke<any>('trading',{request:{portal:'tradeStatus'}}):Promise.reject(new Error('交易通道未开放'))
+    trade:(op:string,params?:unknown)=>invoke<any>('trading',{request:op==='status'?{portal:'tradeStatus'}:{portal:'desktopTrade',input:{op,params}}})
   }:{}),authorization:(op:string)=>invoke<any>('authorization',{op})}),
   onPage:page=>{void invokePortal(page==='events'?'viewRecords':'leaveRecords')},
+  noticeMode:(mode?:number)=>invoke<number>("trading",{request:{portal:"noticeMode",mode}}),
   testNotification:async()=>{await invokePortal('testNotification')},
   agentPane:loadingPane,
   ...(__M1_TEST__ ? {bindConnectionDialog:(open:(button:HTMLElement)=>void)=>{

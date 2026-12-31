@@ -33,7 +33,7 @@ def check(runtime,web=None):
     helper=pin/'trade-helper'
     if pins.name=='personal':
         require(helper.is_file() and helper.read_bytes()==(pins/'trade-helper').read_bytes() and
-            hashlib.sha256(helper.read_bytes()).hexdigest()=='1feeb1d545ad79a8d56460698981c5fe20045f23e0f218c9c983f34b48df204d','交易助手指纹变化')
+            hashlib.sha256(helper.read_bytes()).hexdigest()=='0b0f63b7ff4781139984bd11257a1dc5172757fc5d29df48a0383cba3d53d2dd','交易助手指纹变化')
     else:
         require(not helper.exists(),'非个人包不得有交易助手')
     require((ROOT/'trading-runtime/package.json').read_bytes()==(runtime/'trading/package.json').read_bytes(),'运行资源清单未同步')

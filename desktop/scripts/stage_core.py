@@ -27,7 +27,7 @@ def stage(root,env,node,cached,personal=False):
     shutil.copy2(root/'trading-runtime/package.json',trading/'package.json')
     if personal:
         helper=repo/'dist/trade-helper'
-        if hashlib.sha256(helper.read_bytes()).hexdigest()!='1feeb1d545ad79a8d56460698981c5fe20045f23e0f218c9c983f34b48df204d':
+        if hashlib.sha256(helper.read_bytes()).hexdigest()!='0b0f63b7ff4781139984bd11257a1dc5172757fc5d29df48a0383cba3d53d2dd':
             raise ValueError('交易助手指纹不一致')
         shutil.copy2(helper,out/'trade-helper')
     else:

@@ -17,7 +17,7 @@ use std::{
 type Pending = Arc<Mutex<std::collections::HashMap<u64,std::sync::mpsc::Sender<Value>>>>;
 pub struct Channel {
     pub summary: Option<Arc<crate::trading::Broker>>,
-    pub execution: Option<Arc<crate::execution::Execution>>,
+    pub execution: Option<Arc<crate::execution::Router>>,
     pub strategy_path: Option<PathBuf>,
     quotes: Option<(PipeReader,PipeWriter)>,
     pending: Pending,
@@ -31,7 +31,7 @@ pub struct Channel {
     broker: Option<Child>,
     recent: VecDeque<Instant>,
 }
-fn wire(
+pub(crate) fn wire(
     command: &mut Command,
     base: i32,
     a: impl AsRawFd + Send + Sync + 'static,

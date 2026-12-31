@@ -182,6 +182,7 @@ def main():
         node = prepare(env)
     shutil.copy2(ROOT/'assets/MoneyAgent.icns', BUILD/'icons/icon.icns')
     shutil.copy2(ROOT/'assets/icon_32x32.png', BUILD/'icons/32x32.png')
+    if arguments.license_qa:env.update(LIVE_TRADING='1')
     if arguments.personal:env.update(MA_PERSONAL_BUILD='1',LIVE_TRADING='1')
     importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached,personal=arguments.personal)
     parity(resources)
@@ -211,7 +212,7 @@ def main():
     if not arguments.license_qa:
         runtime=app/'Contents/Resources/runtime'
         for artifact in [binary,*(p.read_bytes() for p in (runtime/'trading').rglob('*.mjs'))]:
-            if any(b in artifact for b in (b'qa-feed.mjs', b'feed-count', b'isolated feed', b'__testDataFeed', b'MA_ISOLATED_TRIAL',b'public-fixture.mjs')):
+            if any(b in artifact for b in (b'qa-feed.mjs', b'gateProgress', b'gate-local', b'LOCAL_BINANCE_FIXTURE', b'feed-count', b'isolated feed', b'__testDataFeed', b'MA_ISOLATED_TRIAL',b'public-fixture.mjs')):
                 raise SystemExit('个人安装包含模拟行情代码')
         if any(p.name in {'qa-feed.mjs','public-fixture.mjs','ths-fixture.mjs'} for p in runtime.rglob('*.mjs')):
             raise SystemExit('发现测试行情模块')

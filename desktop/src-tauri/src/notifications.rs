@@ -2,25 +2,71 @@
 use super::*;
 use serde_json::{json,Value};
 #[cfg(not(feature="m1-test"))]
-extern "C" { fn ma_notify(message:*const std::os::raw::c_char)->i32; }
+extern "C" {
+    fn ma_notify(message:*const std::os::raw::c_char)->i32;
+    fn ma_panel(message:*const std::os::raw::c_char,key:*const std::os::raw::c_char,level:i32,sound:i32);
+}
+use std::sync::OnceLock;
+static TARGET:OnceLock<(tauri::AppHandle,Arc<DesktopState>,PathBuf)>=OnceLock::new();
+static MODE:Mutex<u64>=Mutex::new(0);
 
-pub fn send(body:&str)->Result<(),String>{
-    let body:String=body.chars().filter(|c| !c.is_control()).take(160).collect();
+#[no_mangle]
+pub extern "C" fn ma_notice_open(key:*const std::os::raw::c_char) {
+    if key.is_null(){return}
+    let id=unsafe{std::ffi::CStr::from_ptr(key)}.to_string_lossy();
+    if let Some((app,_,_))=TARGET.get(){
+        if let Some(w)=app.get_window("shell"){
+            let _=app.show();let _=w.unminimize();let _=w.show();let _=w.set_focus();
+            if let Some(page)=app.get_webview("shell"){let _=page.eval(format!("window.dispatchEvent(new CustomEvent('ma-notice',{{detail:{}}}))",json!(id)));}
+        }
+    }
+}
+fn set_mode(mode:u64)->Result<(),String>{
+    let mut current=MODE.lock().unwrap();
+    let (_,_,path)=TARGET.get().ok_or("提醒尚未就绪")?;
+    persist(&path.join("trading/notice-mode"),mode).map_err(|_|"无法保存偏好")?;
+    *current=mode;Ok(())
+}
+pub fn preference(value:&Value)->Result<Value,String>{
+    let old=*MODE.lock().unwrap();
+    if !value.is_null(){
+        let v=value.as_u64().filter(|v|matches!(v,0|1|2|4|5|6)).ok_or("无效的提醒方式")?;
+        if v%4==1&&old%4!=1 {
+            #[cfg(feature="m1-test")]
+            return Err("自动化窗口不申请系统权限".into());
+            #[cfg(not(feature="m1-test"))]{
+                if !TARGET.get().and_then(|t|t.0.get_window("shell")).is_some_and(|w|w.is_focused().unwrap_or(false)){return Err("请先打开主窗口".into())}
+                match unsafe { ma_notify(c"".as_ptr()) }{
+                    1=>{},0=>return Err("已在系统设置中关闭".into()),_=>return Err("这个版本不支持".into())
+                }
+            }
+        }
+        set_mode(v)?;
+    }
+    Ok(json!(*MODE.lock().unwrap()))
+}
+pub fn send(body:&str)->Result<(),String>{notice("",body)}
+pub fn notice(id:&str,body:&str)->Result<(),String>{
     #[cfg(feature="m1-test")]
-    {let _=body;return Err("自动化窗口不发送系统通知".into())}
+    {let _=(id,body);return Err("自动化窗口不发送系统通知".into())}
     #[cfg(not(feature="m1-test"))]
     {
-        let arg=std::ffi::CString::new(body.as_str()).map_err(|_|"通知格式无效")?;
-        match unsafe{ma_notify(arg.as_ptr())}{
-            1=>Ok(()),
-            -1=>{
-                // Local, unsigned builds may not have an application notification identity.
-                let status=Command::new("/usr/bin/osascript").args(["-e","on run argv\n display notification (item 1 of argv) with title \"MoneyAgent\"\nend run","--",&body])
-                    .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-                if status.is_ok_and(|s|s.success()){Ok(())}else{Err("系统通知暂不可用".into())}
-            }
-            _=>Err("未能发送通知，请检查系统设置里的通知权限。".into())
+        let mode=*MODE.lock().unwrap();
+        if mode%4==2{return Ok(())}
+        if let Some((app,state,_))=TARGET.get(){
+            if state.viewing_records.load(Ordering::SeqCst)&&app.get_window("shell").is_some_and(|w|w.is_focused().unwrap_or(false)&&w.is_visible().unwrap_or(false)&&!w.is_minimized().unwrap_or(true)){return Ok(())}
         }
+        let text:String=body.chars().filter(|c| !c.is_control()).take(160).collect();
+        let arg=std::ffi::CString::new(text).map_err(|_|"通知格式无效")?;
+        let key=std::ffi::CString::new(id).map_err(|_|"提醒编号无效")?;
+        if mode%4==1{
+            if unsafe{ma_notify(arg.as_ptr())}==1{return Ok(())}
+            let _=set_mode(mode&4);
+        }
+        let urgent=["紧急","持仓不一致","强平","授权失效","止损未","止损失败"].iter().any(|s|body.contains(s));
+        let level=if urgent{2}else if id.starts_with("order-"){1}else{0};
+        unsafe{ma_panel(arg.as_ptr(),key.as_ptr(),level,(mode<4) as i32)};
+        Ok(())
     }
 }
 fn fresh(events:&[Value],after:u64)->Vec<(u64,&str)>{
@@ -43,6 +89,8 @@ fn persist(path:&Path,id:u64)->std::io::Result<()>{
 }
 pub fn start(app:tauri::AppHandle,state:Arc<DesktopState>,data:PathBuf){
     if cfg!(feature="m1-test"){return}
+    let _=TARGET.set((app.clone(),state.clone(),data.clone()));
+    *MODE.lock().unwrap()=fs::read_to_string(data.join("trading/notice-mode")).ok().and_then(|s|s.trim().parse().ok()).filter(|n|matches!(n,0|1|2|4|5|6)).unwrap_or(0);
     thread::spawn(move||{
         let cursor=data.join("trading/last-alert.seq");
         let mut last=fs::read_to_string(&cursor).ok().and_then(|s|s.trim().parse().ok()).unwrap_or(0);
@@ -54,11 +102,16 @@ pub fn start(app:tauri::AppHandle,state:Arc<DesktopState>,data:PathBuf){
             let reading=state.viewing_records.load(Ordering::SeqCst)&&app.get_window("shell").is_some_and(|w|
                w.is_visible().unwrap_or(false)&&w.is_focused().unwrap_or(false)&&!w.is_minimized().unwrap_or(true));
             let mut blocked=false;
+            let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
+            let mut old=0;
             for (id,text) in fresh(events,last){
-                if !reading && send(text).is_err(){blocked=true;break}
+                let Some(e)=events.iter().find(|e|e["n"]==id) else{continue};
+                if now.saturating_sub(e["stamp"].as_u64().unwrap_or(0))>600000{old+=1}
+                else if !reading && notice(e["id"].as_str().unwrap_or(""),text).is_err(){blocked=true;break}
                 if persist(&cursor,id).is_err(){last=id;break}
                 last=id;
             }
+            if old>0 && !reading{let _=send(&format!("有 {old} 条未读提醒"));}
             if blocked{thread::sleep(Duration::from_secs(3));}
             if !blocked&&events.iter().all(|e|e["seen"]!=0){
                 if let Some(high)=events.iter().filter_map(|e|e["n"].as_u64()).max().filter(|v|*v>last){

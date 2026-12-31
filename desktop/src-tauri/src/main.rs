@@ -188,6 +188,13 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     }
     #[cfg(feature="license-qa")]
     command.arg("--import").arg(format!("data:text/javascript,{}", include_str!("../../scripts/qa-egress.mjs")));
+    #[cfg(feature="license-qa")]
+    if data.join("gate-local").is_file() {
+        let mock=data.join(format!("tmp/trade-mock-{launch_id}.mjs"));
+        OpenOptions::new().create_new(true).write(true).mode(0o600).open(&mock)
+            .and_then(|mut f| f.write_all(&fs::read(resources.join("qa-chat.mjs"))?)).map_err(|_|"隔离模型加载失败")?;
+        command.arg("--import").arg(mock);
+    }
     command.arg(entry).current_dir(&workspace).env_clear().env("LANG", "en_US.UTF-8")
         .env("PATH", format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", node.parent().unwrap().display()))
         .env("DSH_DESKTOP_DESCRIPTOR", &descriptor_path).env("DSH_DESKTOP_LAUNCH_ID", &launch_id)
@@ -209,7 +216,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
             let mut market=market::Channel::attach(&mut command).map_err(|_| "无法建立行情管道")?;
             market.strategy_path=Some(data.clone());
             market.summary=Some(app.state::<Arc<trading::Broker>>().inner().clone());
-            market.execution=app.try_state::<Arc<execution::Execution>>().map(|s|s.inner().clone());
+            market.execution=app.try_state::<Arc<execution::Router>>().map(|s|s.inner().clone());
             let mut sources=market::Channel::attach_at(&mut command,Some(data.clone())).map_err(|_| "无法建立数据源管道")?;
             market.connect_quotes(&mut sources).map_err(|_|"盯盘数据通道启动失败")?;
             market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;
@@ -257,7 +264,23 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
                 {
                     static OBSERVE: std::sync::Once=std::sync::Once::new();
                     extern "C" { fn ma_observe_alerts(); }
-                    OBSERVE.call_once(||unsafe{ma_observe_alerts()});
+                    if data.join("gate-local").is_file(){
+                        let handle=app.clone();let root=data.clone();let stop=state.clone();
+                        let driver=fs::read_to_string(resources.join("qa-driver.js")).map_err(|_|"隔离操作脚本缺失")?;
+                        OBSERVE.call_once(||{thread::spawn(move||{
+                            for _ in 0..1550{
+                                if stop.stopping.load(Ordering::SeqCst){break}
+                                thread::sleep(Duration::from_millis(320));
+                                let Ok(n)=fs::read_to_string(root.join("gate-step")).unwrap_or_default().parse::<u32>() else{continue};
+                                if n==90{handle.exit(0);break}
+                                if !(1..=37).contains(&n){continue}
+                                let label=if (20..30).contains(&n){"agent"}else{"shell"};
+                                if let Some(page)=handle.get_webview(label){
+                                    let _=page.eval(format!("{}({n})",driver));
+                                }
+                            }
+                        });});
+                    }else{OBSERVE.call_once(||unsafe{ma_observe_alerts()});}
                     fs::write(data.join("runtime/observed-pids"),format!("{} {}",pid,state.public_market.lock().unwrap().as_ref().and_then(|m|m.test_pid()).unwrap_or(0))).map_err(|_|"QA metadata")?;
                 }
                 loaded = true;
@@ -331,6 +354,13 @@ fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(
         .on_new_window(move|url,_|links::intercept(opener.clone(),"agent",url))
         .on_navigation(move|u|u.as_str()=="about:blank" || links::navigation(&navigated,"agent",u,navigation.port.load(Ordering::SeqCst),&external))
         .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {finished(view.app_handle(),view.label(),payload.url(),&page);}});
+    #[cfg(feature="license-qa")]
+    let builder=builder.on_document_title_changed(|view,title|{
+        if let Some(code)=title.strip_prefix("qa-step-").and_then(|s|s.parse::<u8>().ok()){
+            let dir=data_path(view.app_handle());
+            if dir.join("gate-local").is_file(){let _=fs::write(dir.join("runtime/chat-status"),code.to_string());}
+        }
+    });
     let (position,size)=trading::chat_bounds(&window)?;
     match window.add_child(builder,position,size){
         Ok(agent)=>{trading::resize(app);if !state.agent_visible.load(Ordering::SeqCst){let _=agent.hide();}Ok(())},
@@ -402,17 +432,13 @@ fn main() {
             if let Err(e)=license::invoke(app.handle(),"status",None){license::storage_unavailable();eprintln!("本机授权尚不可用：{e}");}
             app.manage(portal::Portal::new());
             app.manage(trading::Broker::start(&resources,&data)?);
-            if resources.join("runtime/trading/pinned/trade-helper").is_file() {
-                // This optional worker must never prevent access to existing read-only
-                // accounts or the simulator. Missing or malformed readiness keeps all
-                // trading controls closed and is shown by the settings page.
-                match execution::Execution::checked(&resources,&data) {
-                    Ok(worker) => { app.manage(worker); }
-                    Err(_) => eprintln!("交易服务未就绪，未开放账户执行功能"),
-                }
-            }
             let state=Arc::new(DesktopState{child:Mutex::new(None),data_market:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),retry:AtomicBool::new(false),viewing_records:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
             app.manage(state.clone());
+            if resources.join("runtime/trading/pinned/trade-helper").is_file(){
+                let trades=Arc::new(execution::Router::default());
+                app.manage(trades.clone());
+                trades.watch(resources.clone(),data.clone(),state.clone());
+            }
             let large = app.primary_monitor()?.is_some_and(|m| m.scale_factor() >= 1.5);
             let (artwork, size): (&[u8], u32) = if large {(include_bytes!("../../assets/menu@2x.rgba"), 36)} else {(include_bytes!("../../assets/menu.rgba"), 18)};
             tauri::tray::TrayIconBuilder::with_id("moneyagent")

@@ -10,6 +10,7 @@ fn main() {
     #[cfg(not(feature = "m1-test"))]
     {
         let source = "src/browser.m";
+        println!("cargo:rerun-if-changed=src/panel.inc");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("browser.o");
         println!("cargo:rerun-if-changed={source}");

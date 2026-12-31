@@ -9,12 +9,6 @@ use std::{
     thread,
     time::Duration,
 };
-struct Worker {
-    process: Child,
-    receiver: mpsc::Receiver<Value>,
-    serial: u64,
-}
-pub struct Execution(Mutex<Worker>);
 fn projection(input: &str) -> Option<(&'static str, Value)> {
     if input == "trade_status" {
         return Some(("status", Value::Null));
@@ -30,44 +24,117 @@ fn projection(input: &str) -> Option<(&'static str, Value)> {
     }
     Some(("orders", json!(id)))
 }
-fn closed_platforms(value: &Value) -> bool {
-    let Some(rows) = value.as_array() else {
+type Pending = Arc<Mutex<std::collections::HashMap<u64, mpsc::Sender<Value>>>>;
+struct Worker {
+    process: Child,
+    serial: u64,
+    pending: Pending,
+    helper: std::path::PathBuf,
+    forward: io::PipeWriter,
+    decision: io::PipeReader,
+}
+pub struct Execution(Mutex<Worker>, Mutex<()>);
+#[derive(Default)]
+pub struct Router(Mutex<Option<Arc<Execution>>>);
+impl Router {
+    pub fn get(&self) -> Result<Arc<Execution>, String> {
+        self.0
+            .lock()
+            .map_err(|_| "交易通道异常")?
+            .clone()
+            .ok_or("交易服务启动中".into())
+    }
+    pub fn summary(&self, section: &str) -> Result<Value, String> {
+        self.get()?.summary(section)
+    }
+    pub fn watch(
+        self: Arc<Self>,
+        resources: std::path::PathBuf,
+        data: std::path::PathBuf,
+        state: Arc<crate::DesktopState>,
+    ) {
+        thread::spawn(move || {
+            let mut starts = std::collections::VecDeque::new();
+            let mut last = Value::Null;
+            while !state.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                if let Ok(worker) = self.get() {
+                    let ticket = crate::license::current();
+                    if worker.alive() {
+                        if ticket != last {
+                            if worker.ticket(&ticket).is_ok() {
+                                last = ticket;
+                            }
+                        }
+                        thread::sleep(Duration::from_millis(500));
+                        continue;
+                    }
+                    self.0.lock().unwrap().take();
+                }
+                starts.retain(|t: &std::time::Instant| t.elapsed().as_secs() < 60);
+                if starts.len() >= 3 {
+                    thread::sleep(Duration::from_secs(2));
+                    continue;
+                }
+                starts.push_back(std::time::Instant::now());
+                if let Ok(worker) = Execution::checked(&resources, &data) {
+                    last = crate::license::current();
+                    let _ = worker.ticket(&last);
+                    *self.0.lock().unwrap() = Some(worker);
+                } else {
+                    thread::sleep(Duration::from_secs(1))
+                }
+            }
+            self.0.lock().unwrap().take();
+        });
+    }
+}
+fn valid_summary(v: &Value, ready: bool) -> bool {
+    let Some(rows) = v.as_array() else {
         return false;
     };
-    let names = ["hyperliquid", "binance", "okx", "futu", "fund"];
-    rows.len() == names.len()
-        && names.iter().all(|&name| {
-            rows.iter().any(|r| {
-                r["platform"] == name && r["ready"] == json!([]) && r["environments"] == json!([])
+    rows.len() == 5
+        && ["binance", "okx", "futu", "fund", "hyperliquid"]
+            .iter()
+            .all(|&name| {
+                rows.iter().any(|r| {
+                    let bound = ready && name == "binance";
+                    r["platform"] == name
+                        && r["environments"] == if bound { json!(["demo"]) } else { json!([]) }
+                        && (r["ready"] == json!([])
+                            || name == "binance" && !bound && r["ready"] == json!(["demo"]))
+                })
             })
-        })
 }
 impl Execution {
     pub fn checked(resources: &Path, data: &Path) -> Result<Arc<Self>, String> {
-        let worker = Self::launch(resources, data).map_err(|_| "无法启动交易服务")?;
-        // Initialization is separate from RPC. Never re-send an operation to
-        // work around a cold runtime start. All queries still get four seconds.
-        {
-            let state = worker.0.lock().map_err(|_| "交易服务异常")?;
-            let first = state
-                .receiver
-                .recv_timeout(Duration::from_secs(20))
-                .map_err(|_| "交易服务启动失败")?;
-            if first != json!({"event":"ready","protocol":1}) {
-                return Err("交易服务启动协议异常".into());
-            }
+        let (worker, rx) = Self::launch(resources, data).map_err(|_| "交易服务未启动")?;
+        let first = rx
+            .recv_timeout(Duration::from_secs(20))
+            .map_err(|_| "交易服务启动失败")?;
+        if first != json!({"event":"ready","protocol":1}) {
+            return Err("交易服务启动协议异常".into());
         }
-        let summary = worker.summary("trade_status")?;
-        if !closed_platforms(&summary) {
+        let phase = worker.desktop("binding", Value::Null)?;
+        if phase != "none" {
+            if !matches!(phase.as_str(), Some("ready" | "verified" | "deleting")) {
+                return Err("本机绑定记录异常".into());
+            }
+            worker.helper("load")?;
+        }
+        if !valid_summary(&worker.summary("trade_status")?, phase == "ready") {
             return Err("交易服务启动状态异常".into());
         }
         Ok(worker)
     }
-    fn launch(resources: &Path, data: &Path) -> io::Result<Arc<Self>> {
+    fn launch(resources: &Path, data: &Path) -> io::Result<(Arc<Self>, mpsc::Receiver<Value>)> {
         let root = resources.join("runtime/trading/pinned");
         let dir = data.join("trading");
         crate::private_directory(&dir).map_err(io::Error::other)?;
-        let mut process = Command::new(resources.join("runtime/node/bin/node"))
+        let (to_broker, forward) = io::pipe()?;
+        let (decision, to_helper) = io::pipe()?;
+        let mut cmd = Command::new(resources.join("runtime/node/bin/node"));
+        crate::market::wire(&mut cmd, 14, to_broker, to_helper)?;
+        let mut process = cmd
             .arg(root.join("trade-broker.mjs"))
             .arg(dir.join("execution"))
             .env_clear()
@@ -79,56 +146,229 @@ impl Execution {
             .stderr(Stdio::null())
             .process_group(0)
             .spawn()?;
+        drop(cmd);
         let mut input = BufReader::new(process.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?);
-        let (tx, receiver) = mpsc::sync_channel(4);
-        thread::spawn(move || loop {
-            let mut line = String::new();
-            if !matches!(
-                input.by_ref().take(65537).read_line(&mut line),
-                Ok(1..=65536)
-            ) || !line.ends_with('\n')
-            {
-                break;
-            }
-            let Ok(frame) = serde_json::from_str::<Value>(&line) else {
-                break;
-            };
-            if frame["event"] == "notice" {
-                if let Some(text) = frame["message"].as_str() {
-                    let _ = crate::notifications::send(text);
-                }
-            } else if tx.send(frame).is_err() {
-                break;
+        let pending: Pending = Default::default();
+        let replies = pending.clone();
+        let (tx, rx) = mpsc::channel();
+        let (alerts, stream) = mpsc::channel::<(String,String)>();
+        thread::spawn(move || {
+            for text in stream {
+                let _ = crate::notifications::notice(&text.0,&text.1);
             }
         });
-        Ok(Arc::new(Self(Mutex::new(Worker {
-            process,
-            receiver,
-            serial: 0,
-        }))))
+        thread::spawn(move || {
+            let mut init = true;
+            loop {
+                let mut line = String::new();
+                if !matches!(
+                    input.by_ref().take(65537).read_line(&mut line),
+                    Ok(1..=65536)
+                ) || !line.ends_with('\n')
+                {
+                    break;
+                }
+                let Ok(f) = serde_json::from_str::<Value>(&line) else {
+                    break;
+                };
+                if init {
+                    init = false;
+                    let _ = tx.send(f);
+                    continue;
+                }
+                if let Some(id) = f["seq"].as_u64() {
+                    if let Some(ch) = replies.lock().unwrap().remove(&id) {
+                        let _ = ch.send(f);
+                    }
+                } else if f["event"] == "notice" && f["ref"] != "trial" {
+                    if let Some(t) = f["message"].as_str() {
+                        let _ = alerts.send((format!("order-{}",f["ref"].as_str().unwrap_or("")),t.chars().take(150).collect()));
+                    }
+                }
+            }
+            replies.lock().unwrap().clear();
+        });
+        Ok((
+            Arc::new(Self(
+                Mutex::new(Worker {
+                    process,
+                    pending,
+                    forward,
+                    decision,
+                    serial: 0,
+                    helper: root.join("trade-helper"),
+                }),
+                Mutex::new(()),
+            )),
+            rx,
+        ))
+    }
+    fn alive(&self) -> bool {
+        self.0.lock().is_ok_and(|mut w| {
+            w.process.stdin.is_some() && matches!(w.process.try_wait(), Ok(None))
+        })
     }
     fn ask(&self, op: &str, val: Value) -> Result<Value, String> {
-        let mut worker = self.0.lock().map_err(|_| "交易服务异常")?;
-        worker.serial += 1;
-        let id = worker.serial;
-        let input = worker.process.stdin.as_mut().ok_or("交易服务已停止")?;
-        writeln!(input, "{}", json!({"seq":id,"op":op,"value":val}))
-            .map_err(|_| "交易服务未连接")?;
-        let until = std::time::Instant::now() + Duration::from_secs(4);
-        loop {
-            let v = worker
-                .receiver
-                .recv_timeout(until.saturating_duration_since(std::time::Instant::now()))
-                .map_err(|_| "交易服务暂不可用")?;
-            if v["seq"] != id {
-                continue;
+        let (tx, rx) = mpsc::channel();
+        let (id, waiting) = {
+            let mut w = self.0.lock().map_err(|_| "交易服务异常")?;
+            w.serial += 1;
+            let id = w.serial;
+            let pending = w.pending.clone();
+            if pending.lock().unwrap().len() >= 64 {
+                return Err("交易服务繁忙".into());
             }
-            return v.get("data").cloned().ok_or("交易请求已拒绝".into());
+            let input = w.process.stdin.as_mut().ok_or("交易服务已停止")?;
+            pending.lock().unwrap().insert(id, tx);
+            if writeln!(input, "{}", json!({"seq":id,"op":op,"value":val})).is_err() {
+                pending.lock().unwrap().remove(&id);
+                return Err("交易服务已停止".into());
+            }
+            (id, pending)
+        };
+        let seconds = if op == "desktop" { 145 } else { 4 };
+        let v = rx.recv_timeout(Duration::from_secs(seconds)).map_err(|_| {
+            waiting.lock().unwrap().remove(&id);
+            "交易状态未确认，请勿重复提交".to_string()
+        })?;
+        v.get("data")
+            .cloned()
+            .ok_or_else(|| v["error"].as_str().unwrap_or("未完成操作").to_owned())
+    }
+    fn ticket(&self, t: &Value) -> Result<Value, String> {
+        self.ask("ticket", t.clone())
+    }
+    fn desktop(&self, op: &str, body: Value) -> Result<Value, String> {
+        self.ask("desktop", json!({"op":op,"body":body}))
+    }
+    // The native host owns only the write end of the secret pipe. Its read end is in Node.
+    fn helper(self: &Arc<Self>, op: &str) -> Result<Value, String> {
+        let _guard = self.1.try_lock().map_err(|_| "凭证窗口已打开")?;
+        let mut command = {
+            let w = self.0.lock().map_err(|_| "交易服务不可用")?;
+            let mut c = Command::new(&w.helper);
+            crate::market::wire(
+                &mut c,
+                3,
+                w.forward.try_clone().map_err(|_| "凭证管道异常")?,
+                w.decision.try_clone().map_err(|_| "确认管道异常")?,
+            )
+            .map_err(|_| "凭证通道不可用")?;
+            c
+        };
+        let action = match op {
+            "authorize" => "create",
+            "disable" => "forget",
+            "load" => "load",
+            _ => return Err("不支持此操作".into()),
+        };
+        let mut child = command
+            .args([action, "binance", "demo"])
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| "安全窗口启动失败")?;
+        drop(command);
+        let w = self.clone();
+        let method = op.to_owned();
+        let job = thread::spawn(move || w.desktop(&method, Value::Null));
+        let start = std::time::Instant::now();
+        let ok = loop {
+            if let Ok(Some(s)) = child.try_wait() {
+                break s.success();
+            }
+            if start.elapsed().as_secs() > 145 {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+            thread::sleep(Duration::from_millis(60));
+        };
+        if !ok {
+            // Abandon this generation. A stale decision must never reach another helper.
+            if op == "authorize"
+                && job.is_finished()
+                && self
+                    .desktop("binding", Value::Null)
+                    .is_ok_and(|x| x == "verified")
+            {
+                let _ = self.desktop("unsaved", Value::Null);
+            }
+            self.0.lock().unwrap().process.stdin.take();
+            return Err("安全窗口已关闭或平台检查未通过，请核对凭证".into());
         }
+        let result = job.join().map_err(|_| "请核对交易状态")??;
+        if op == "disable" {
+            self.desktop("forgotten", Value::Null)?;
+        }
+        Ok(result)
     }
     pub fn summary(&self, section: &str) -> Result<Value, String> {
         let (op, value) = projection(section).ok_or("仅允许查询交易状态")?;
         self.ask(op, value)
+    }
+    pub fn ui(
+        self: &Arc<Self>,
+        state: &crate::DesktopState,
+        input: &Value,
+    ) -> Result<Value, String> {
+        let body = &input["params"];
+        let op = input["op"].as_str().ok_or("缺少操作")?;
+        if body.get("environment").is_some_and(|v| v != "demo")
+            || body.get("platform").is_some_and(|p| p != "binance")
+        {
+            return Err("完成代码复查后开放".into());
+        }
+        let t = crate::license::current();
+        if !matches!(op, "disable" | "history" | "manage" | "halt") {
+            if t["state"] != "ACTIVE" {
+                return Err("软件授权未生效".into());
+            }
+            self.ticket(&t)?;
+        }
+        let strategy = |value: Value| -> Result<Value, String> {
+            let (seq, rx) = state
+                .public_market
+                .lock()
+                .unwrap()
+                .as_mut()
+                .ok_or("策略服务启动中")?
+                .decision(&value)?;
+            let v = rx.recv_timeout(Duration::from_secs(12)).map_err(|_| {
+                if let Some(m) = state.public_market.lock().unwrap().as_ref() {
+                    m.forget(seq)
+                }
+                "策略状态未确认".to_string()
+            })?;
+            v.get("result")
+                .cloned()
+                .ok_or_else(|| "请核对最新草稿和止损".into())
+        };
+        let id = &body["draft"];
+        let rev = &body["rev"];
+        match op {
+            "authorize" | "disable" => self.helper(op),
+            "limits" | "test" | "check" => self.desktop(op, body["body"].clone()),
+            "confirm" | "manage" | "history" | "halt" | "resume" => self.desktop(op, body.clone()),
+            "preview" | "submit" => {
+                if !id.as_str().is_some_and(|s| s.len() <= 64) || !rev.is_u64() {
+                    return Err("无效草稿".into());
+                }
+                let draft = strategy(json!({"op":"tradeDraft","id":id,"rev":rev}))?;
+                if op == "preview" {
+                    return self.desktop("preview", draft);
+                }
+                let hash = &body["hash"];
+                let proposal =
+                    self.desktop("approve", json!({"hash":hash,"draft":id,"rev":rev}))?;
+                let intent =
+                    strategy(json!({"op":"issueTrade","id":id,"rev":rev,"proposal":proposal}))?;
+                self.desktop("execute", json!({"hash":hash,"intent":intent}))
+            }
+            _ => Err("不支持此操作".into()),
+        }
     }
 }
 impl Drop for Execution {
@@ -153,12 +393,12 @@ mod tests {
     fn readiness_denies_duplicate_incomplete_and_open_rows() {
         let mut v = json!(["hyperliquid", "binance", "okx", "futu", "fund"]
             .map(|platform| json!({"platform":platform,"environments":[],"ready":[]})));
-        assert!(closed_platforms(&v));
+        assert!(valid_summary(&v, false));
         v[4]["ready"] = json!(["live"]);
-        assert!(!closed_platforms(&v));
+        assert!(!valid_summary(&v, false));
         v[4] = v[0].clone();
-        assert!(!closed_platforms(&v));
-        assert!(!closed_platforms(&json!([])));
+        assert!(!valid_summary(&v, false));
+        assert!(!valid_summary(&json!([]), false));
     }
     #[test]
     fn limited_projection() {
@@ -207,9 +447,11 @@ mod tests {
         let status = host.summary("trade_status").unwrap();
         let rows = status.as_array().unwrap();
         assert_eq!(rows.len(), 5);
+        assert!(rows.iter().all(|r| r["environments"] == json!([])));
+        assert!(valid_summary(&status, false));
         assert!(rows
             .iter()
-            .all(|r| r["ready"] == json!([]) && r["environments"] == json!([])));
+            .any(|r| r["platform"] == "binance" && r["ready"] == json!(["demo"])));
         assert_eq!(host.summary("trade_orders/probe").unwrap(), json!([]));
         for op in [
             "intent",

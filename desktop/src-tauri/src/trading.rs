@@ -110,15 +110,27 @@ pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
     local(&webview)?;let app=webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move||{
         if let Some(action)=request.get("portal").and_then(Value::as_str){
+            #[cfg(feature="license-qa")]
+            if action=="gateProgress"||action=="gateStatus"{
+                let n=request["step"].as_u64().filter(|v|(1..=37).contains(v)).ok_or("无效步骤")?;
+                let dir=crate::data_path(&app);
+                if !dir.join("gate-local").is_file(){return Err("本次未启用平台回归".into())}
+                std::fs::write(dir.join(if action=="gateProgress"{"runtime/gate-result"}else{"runtime/gate-status"}),n.to_string()).map_err(|_|"未记录步骤")?;
+                return Ok(Value::Null)
+            }
+            if action=="noticeMode"{return crate::notifications::preference(&request["mode"])}
             if request.as_object().is_some_and(|obj|obj.len()==1){
                 let state=app.state::<Arc<crate::DesktopState>>();
                 match action {
-                    "tradeStatus"=>return app.try_state::<Arc<crate::execution::Execution>>().ok_or("未开放交易")?.summary("trade_status"),
+                    "tradeStatus"=>return app.try_state::<Arc<crate::execution::Router>>().ok_or("未开放交易")?.summary("trade_status"),
                     "retryChat"=>{if !state.agent_ready.load(std::sync::atomic::Ordering::SeqCst){state.retry.store(true,std::sync::atomic::Ordering::SeqCst);}return Ok(Value::Null)}
                     "viewRecords"|"leaveRecords"=>{state.viewing_records.store(action=="viewRecords",std::sync::atomic::Ordering::SeqCst);return Ok(Value::Null)}
                     "testNotification"=>return crate::notifications::send("MoneyAgent 测试通知，提醒服务可用。").map(|_|Value::Null),
                     _=>{}
                 }
+            }
+            if action=="desktopTrade" && request.as_object().is_some_and(|obj|obj.len()==2){
+                return app.try_state::<Arc<crate::execution::Router>>().ok_or("未开放交易")?.get()?.ui(&app.state::<Arc<crate::DesktopState>>(),&request["input"])
             }
             if action=="sources"{
                 if !request.as_object().is_some_and(|args|args.len()==2){return Err("数据源参数非法".into())}

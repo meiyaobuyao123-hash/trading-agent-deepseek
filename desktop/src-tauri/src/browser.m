@@ -1,4 +1,6 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#include "panel.inc"
 #include <stdbool.h>
 
 // Keep the one-use fragment out of process arguments and child environments.
@@ -74,14 +76,21 @@ int ma_notify(const char *message) {
             NSString *body=[NSString stringWithUTF8String:message];
             dispatch_semaphore_t sem=dispatch_semaphore_create(0);
             __block int status=0;
-            [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionBadge completionHandler:^(BOOL yes, NSError *error){
-                if(!yes){status=error && error.code!=UNErrorCodeNotificationsNotAllowed ? -1:0;dispatch_semaphore_signal(sem);return;}
+            void (^ready)(BOOL,NSError *)=^(BOOL yes,NSError *error){
+                NSLog(@"MoneyAgent notification allowed=%d domain=%@ code=%ld",yes,error.domain,(long)error.code);
+                if(!yes){status=error?-1:0;dispatch_semaphore_signal(sem);return;}
+                if(!body.length){status=1;dispatch_semaphore_signal(sem);return;}
                 UNMutableNotificationContent *note=[UNMutableNotificationContent new];
                 note.title=@"MoneyAgent";note.body=body;
                 UNNotificationRequest *request=[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:note trigger:nil];
                 [center addNotificationRequest:request withCompletionHandler:^(NSError *failure){
+                    NSLog(@"MoneyAgent notification sent=%d domain=%@ code=%ld",!failure,failure.domain,(long)failure.code);
                     status=failure ? 0:1;dispatch_semaphore_signal(sem);
                 }];
+            };
+            if (!body.length) [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionBadge completionHandler:ready];
+            else [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *cfg){
+                ready(cfg.authorizationStatus==UNAuthorizationStatusAuthorized||cfg.authorizationStatus==UNAuthorizationStatusProvisional,nil);
             }];
             if(dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,8*NSEC_PER_SEC)))return 0;
             return status;
