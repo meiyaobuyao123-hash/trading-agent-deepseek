@@ -3,6 +3,7 @@ mod license;
 mod market;
 mod portal;
 mod links;
+mod notifications;
 #[cfg(feature="m1-test")]
 mod portal_test;
 #[cfg(any(test, feature="m1-test"))]
@@ -27,6 +28,8 @@ struct DesktopState {
     data_market: Mutex<Option<market::Channel>>,
     public_market: Mutex<Option<market::Channel>>,
     stopping: AtomicBool,
+    retry: AtomicBool,
+    viewing_records: AtomicBool,
     port: AtomicU16,
     error: Mutex<Option<(String, String)>>,
     bootstrap_url: Mutex<Option<Url>>,
@@ -176,7 +179,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     command.arg("-p").arg(trading::profile(&data, &app.path().home_dir().map_err(|_|"找不到用户目录")?, &node, &harness_resources)).arg(&node);
     #[cfg(feature="m1-test")]
     if portal_test::enabled(){
-        let mock=data.join("tmp/portal-mock.mjs");
+        let mock=data.join(format!("tmp/portal-mock-{launch_id}.mjs"));
         OpenOptions::new().create_new(true).write(true).mode(0o600).open(&mock)
             .and_then(|mut f| f.write_all(include_bytes!("../../scripts/portal-mock.mjs"))).map_err(|_|"替身加载失败")?;
         command.arg("--import").arg(mock);
@@ -195,13 +198,24 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         ("TMPDIR", "tmp"), ("COREPACK_HOME", "cache/corepack"),
         ("npm_config_cache", "cache/npm"),
     ] { command.env(key, data.join(directory)); }
-    let mut market=market::Channel::attach(&mut command).map_err(|_| "无法建立行情管道")?;
-    market.strategy_path=Some(data.clone());
-    market.summary=Some(app.state::<Arc<trading::Broker>>().inner().clone());
-    let mut sources=market::Channel::attach_at(&mut command,Some(data.clone())).map_err(|_| "无法建立数据源管道")?;
-    market.connect_quotes(&mut sources).map_err(|_|"盯盘数据通道启动失败")?;
-    market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;
-    sources.start(&node,&resources).map_err(|_|"无法启动数据源服务")?;
+    {
+        let mut public=state.public_market.lock().unwrap();
+        let mut providers=state.data_market.lock().unwrap();
+        if let (Some(m),Some(source))=(public.as_ref(),providers.as_ref()){
+            m.reconnect(&mut command).map_err(|_|"无法恢复行情管道")?;
+            source.reconnect(&mut command).map_err(|_|"无法恢复数据源管道")?;
+        }else{
+            let mut market=market::Channel::attach(&mut command).map_err(|_| "无法建立行情管道")?;
+            market.strategy_path=Some(data.clone());
+            market.summary=Some(app.state::<Arc<trading::Broker>>().inner().clone());
+            let mut sources=market::Channel::attach_at(&mut command,Some(data.clone())).map_err(|_| "无法建立数据源管道")?;
+            market.connect_quotes(&mut sources).map_err(|_|"盯盘数据通道启动失败")?;
+            market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;
+            sources.start(&node,&resources).map_err(|_|"无法启动数据源服务")?;
+            *public=Some(market);
+            *providers=Some(sources);
+        }
+    }
     let child = command.spawn().map_err(|e| format!("无法启动自带 Node：{e}"))?;
     drop(command);
     let pid = child.id();
@@ -209,8 +223,6 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         let mut slot = state.child.lock().unwrap();
         if state.stopping.load(Ordering::SeqCst) { terminate_tree(child); return Ok(()); }
         *slot = Some(child);
-        *state.data_market.lock().unwrap()=Some(sources);
-        *state.public_market.lock().unwrap()=Some(market);
     }
     let deadline = Instant::now() + Duration::from_secs(90);
     let mut loaded = false;
@@ -234,9 +246,17 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
                 state.port.store(descriptor.port, Ordering::SeqCst);
                 *state.bootstrap_url.lock().unwrap() = Some(url.clone());
                 if !state.stopping.load(Ordering::SeqCst) {
+                    *state.error.lock().unwrap()=None;
                     app.state::<Arc<portal::Portal>>().start(&app,&resources,&data,descriptor.port);
                     let handle=app.clone(); let next=state.clone();
                     app.run_on_main_thread(move||{ if attach_agent(&handle,next,url).is_err(){show_error(&handle,"无法嵌入Harness，请查看日志",&data_path(&handle).join("logs"));} }).map_err(|_|"无法创建Harness视图")?;
+                }
+                #[cfg(all(feature="license-qa",not(feature="m1-test")))]
+                {
+                    static OBSERVE: std::sync::Once=std::sync::Once::new();
+                    extern "C" { fn ma_observe_alerts(); }
+                    OBSERVE.call_once(||unsafe{ma_observe_alerts()});
+                    fs::write(data.join("runtime/observed-pids"),format!("{} {}",pid,state.public_market.lock().unwrap().as_ref().and_then(|m|m.test_pid()).unwrap_or(0))).map_err(|_|"QA metadata")?;
                 }
                 loaded = true;
                 break;
@@ -247,17 +267,9 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
     if !loaded && !state.stopping.load(Ordering::SeqCst) {
         return Err(format!("等待 Harness HTTP 就绪超时，日志：{}", log_path.display()));
     }
-    // WebView 继续存在时检测后端异常退出，避免静默留下失效页面。
-    // Wall-clock gaps include sleep even when the monotonic timer was suspended.
-    let mut heartbeat=SystemTime::now();
     while !state.stopping.load(Ordering::SeqCst) {
         thread::sleep(Duration::from_millis(500));
-        let now=SystemTime::now();
         if !license::visible(&license::current()){break;}
-        let resumed=now.duration_since(heartbeat).map_or(true,|elapsed|elapsed>Duration::from_secs(15));
-        heartbeat=now;
-        if let Some(m)=state.data_market.lock().unwrap().as_mut(){m.poll(&node,&resources);}
-        if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&node,&resources);if resumed{m.on_resume();}}
         let mut slot = state.child.lock().unwrap();
         if let Some(child) = slot.as_mut() {
             if child.try_wait().map_err(|e| e.to_string())?.is_some() {
@@ -338,6 +350,27 @@ fn attach_agent(app:&tauri::AppHandle,state:Arc<DesktopState>,url:Url)->Result<(
         }
     }
 }
+fn retry_delay(count:usize)->Duration {
+    Duration::from_secs(match count {0|1=>2,2=>10,3=>30,_=>60})
+}
+fn supervise_markets(state:Arc<DesktopState>,resources:PathBuf){
+    thread::spawn(move||{
+        let node=resources.join("runtime/node/bin/node");
+        let mut last=SystemTime::now();
+        while !state.stopping.load(Ordering::SeqCst) {
+            let now=SystemTime::now();
+            let resumed=now.duration_since(last).map_or(true,|elapsed|elapsed>Duration::from_secs(15));
+            last=now;
+            if let Some(m)=state.data_market.lock().unwrap().as_mut(){m.poll(&node,&resources);}
+            if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&node,&resources);if resumed{m.on_resume();}}
+            thread::sleep(Duration::from_millis(500));
+        }
+    });
+}
+#[test]
+fn bounded_chat_restart(){
+    assert_eq!([1,2,3,4,99].map(|i|retry_delay(i).as_secs()),[2,10,30,60,60]);
+}
 fn main() {
     #[cfg(feature="m1-test")]
     if let Err(reason) = test_isolation::prepare() {
@@ -367,7 +400,7 @@ fn main() {
             if let Err(e)=license::invoke(app.handle(),"status",None){license::storage_unavailable();eprintln!("本机授权尚不可用：{e}");}
             app.manage(portal::Portal::new());
             app.manage(trading::Broker::start(&resources,&data)?);
-            let state=Arc::new(DesktopState{child:Mutex::new(None),data_market:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
+            let state=Arc::new(DesktopState{child:Mutex::new(None),data_market:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),retry:AtomicBool::new(false),viewing_records:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
             app.manage(state.clone());
             let large = app.primary_monitor()?.is_some_and(|m| m.scale_factor() >= 1.5);
             let (artwork, size): (&[u8], u32) = if large {(include_bytes!("../../assets/menu@2x.rgba"), 36)} else {(include_bytes!("../../assets/menu.rgba"), 18)};
@@ -387,7 +420,7 @@ fn main() {
             WebviewWindowBuilder::new(app,"shell",WebviewUrl::App("index.html".into()))
                 .title_bar_style(tauri::TitleBarStyle::Transparent)
                 .theme(Some(tauri::Theme::Light)).background_color(tauri::webview::Color(255,255,255,255))
-                .title(format!("MoneyAgent 体验版 {}",app.package_info().version))
+                .title(format!("MoneyAgent{} {}",if env!("MONEYAGENT_BUNDLE").ends_with(".licensetest"){" 体验版"}else{""},app.package_info().version))
                 .inner_size(1240.0,820.0).min_inner_size(900.0,640.0).incognito(true).data_directory(data.join("webview"))
                 .on_navigation(|url|url.scheme()=="tauri" && url.host_str()==Some("localhost") || url.as_str()=="about:blank")
                 .on_page_load(move|view,payload|{if payload.event()==tauri::webview::PageLoadEvent::Finished {
@@ -428,7 +461,10 @@ fn main() {
             let handle=app.handle().clone();
             #[cfg(not(feature="m1-test"))]
             license::schedule(handle.clone(),state.clone());
+            notifications::start(handle.clone(),state.clone(),data.clone());
+            supervise_markets(state.clone(),resources.clone());
             thread::spawn(move||{
+                let mut failures=std::collections::VecDeque::new();
                 while !state.stopping.load(Ordering::SeqCst){
                     if !license::visible(&license::current()){
                         let mut pipes=Command::new(resources.join("runtime/node/bin/node"));
@@ -441,19 +477,38 @@ fn main() {
                         }
                         let mode=license::current()["state"].clone();
                         while !state.stopping.load(Ordering::SeqCst)&&mode==license::current()["state"]{
-                            if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&resources.join("runtime/node/bin/node"),&resources);}
+
                             thread::sleep(Duration::from_millis(250));
                         }
                         drop(state.public_market.lock().unwrap().take());
                         continue
                     }
                     if let Err(error)=launch(handle.clone(),state.clone(),data.clone(),resources.clone()){
-                        if !state.stopping.load(Ordering::SeqCst){
-                            show_error(&handle,&error,&data.join("logs"));
-                            if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}
-                            drop(state.public_market.lock().unwrap().take());drop(state.data_market.lock().unwrap().take());
+                        if state.stopping.load(Ordering::SeqCst){break}
+                        let failed=Instant::now();
+                        failures.retain(|t:&Instant|t.elapsed()<Duration::from_secs(600));
+                        failures.push_back(failed);
+                        state.agent_ready.store(false,Ordering::SeqCst);
+                        state.bootstrap_retried.store(false,Ordering::SeqCst);
+                        *state.bootstrap_url.lock().unwrap()=None;
+                        state.port.store(0,Ordering::SeqCst);
+                        if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}
+                        handle.state::<Arc<portal::Portal>>().stop();
+                        if let Some(agent)=handle.get_webview("agent"){let _=agent.close();}
+                        if let Some(win)=handle.get_webview_window("harness-window"){let _=win.close();}
+                        let running=state.public_market.lock().unwrap().is_some();
+                        let status=if failures.len()>=3&&running{"对话服务没有启动，提醒和模拟策略正常运行"}else{"对话暂时不可用，正在重试"};
+                        show_error(&handle,&format!("{status}。{error}"),&data.join("logs"));
+                        let until=Instant::now()+retry_delay(failures.len());
+                        while Instant::now()<until && !state.stopping.load(Ordering::SeqCst)
+                            && license::visible(&license::current()) && !state.retry.swap(false,Ordering::SeqCst){
+                            thread::sleep(Duration::from_millis(100));
                         }
-                        break
+                        if !license::visible(&license::current()){
+                            drop(state.data_market.lock().unwrap().take());
+                            drop(state.public_market.lock().unwrap().take());
+                        }
+                        continue
                     }
                     if !state.stopping.load(Ordering::SeqCst){
                         if let Some(child)=state.child.lock().unwrap().take(){terminate_tree(child);}
@@ -466,7 +521,7 @@ fn main() {
                         // Retain the strategy supervisor while winding down, including during restart.
                         drop(state.data_market.lock().unwrap().take());
                         while !state.stopping.load(Ordering::SeqCst)&&!license::visible(&license::current()){
-                            if let Some(m)=state.public_market.lock().unwrap().as_mut(){m.poll(&resources.join("runtime/node/bin/node"),&resources);}
+
                             thread::sleep(Duration::from_millis(250));
                         }
                         drop(state.public_market.lock().unwrap().take());drop(state.data_market.lock().unwrap().take());

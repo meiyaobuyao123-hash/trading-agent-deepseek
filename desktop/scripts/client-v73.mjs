@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import assert from 'node:assert/strict'
 const handoff=process.argv.includes('--handoff')
+const cards=process.argv.includes('--cards')
 const journey=process.argv.includes('--onboard')
 const heavy=process.argv.includes('--stress')
 const dir=path.resolve(import.meta.dirname,'..')
@@ -85,8 +86,8 @@ function mock(mountTradingShell,gate){
  window.showGate=()=>gate.showLicenseGate()
 }
 try{
-for(const width of (handoff?[1160]:journey?[1440]:extraWidths?[768,1920]:[1160,1440,900])){
- const p=await browser.newPage({viewport:{width,height:820},reducedMotion:'reduce',locale:'zh-CN',serviceWorkers:'block'})
+for(const width of (cards?[1160,1019,1020,1239,1240]:handoff?[1160]:journey?[1440]:extraWidths?[768,1920]:[1160,1440,900])){
+ const p=await browser.newPage({viewport:{width,height:width===1160?800:820},reducedMotion:'reduce',locale:'zh-CN',serviceWorkers:'block'})
  const root='https://mock.invalid'
  let id=0
  p.on('pageerror',e=>{fail.push([width,id,e.name,e.message.slice(0,90)]);console.log('page',...fail.at(-1))})
@@ -121,12 +122,42 @@ for(const width of (handoff?[1160]:journey?[1440]:extraWidths?[768,1920]:[1160,1
   }catch(e){err(n,e)}
  }
  try{
+  if(cards)await p.addInitScript(()=>{window.drafts=true})
   await p.goto(root+'/index.html'+(handoff?'?handoff':journey?'?connect':heavy?'?stress':''))
   await p.locator('.tc-rail').waitFor()
+  if(cards){
+   const card=p.locator('.ma-cards[aria-label="策略卡片"]')
+   await card.waitFor()
+   const r=await card.boundingBox()
+   const parentWidth=await card.evaluate(e=>e.offsetParent.clientWidth)
+   assert.ok(r)
+   assert.ok(Math.abs(r.width-(width<1020?parentWidth:width<1240?344:392))<1)
+   console.log('card',width,r.width,r.height)
+   assert.ok(await card.getByText('模拟盘',{exact:false}).count()>0)
+   const source=card.locator('.ma-source-choice')
+   assert.ok((await source.boundingBox()).y>=(await card.locator('section>small').first().boundingBox()).y+
+       (await card.locator('section>small').first().boundingBox()).height)
+   assert.match(await card.locator('.v7-levels').innerText(),/现价 3,318/)
+   assert.match(await card.locator('.ma-grid').innerText(),/1,200\.00/)
+   await snap(2)
+   if(width===1160){
+    await nav('策略')
+    const detail=p.locator('.v7-detail')
+    await detail.getByRole('button',{name:'查看详情'}).waitFor()
+    assert.equal(await detail.locator('dl').count(),0)
+    await button('查看详情')
+    await detail.getByRole('button',{name:'返回策略'}).waitFor()
+    assert.equal(await detail.locator('dl').count(),2)
+    assert.equal(await detail.locator('dl:visible').count(),2)
+    assert.match(await detail.locator('.v7-parts').innerText(),/\+66\.00 USDC/)
+    await snap(7)
+   }
+   continue
+  }
   if(handoff){
-   await p.getByText('同花顺 · 需要连接',{exact:true}).waitFor()
+   await p.getByText('连接同花顺',{exact:true}).waitFor()
    await snap(40)
-   await button('去连接')
+   await p.locator('.v74-request button.tc-primary').click()
    await p.getByRole('dialog').getByText('同花顺 · 添加连接',{exact:true}).waitFor()
    await snap(41)
    await p.locator('.v73-dialog .tc-primary').click()
@@ -203,7 +234,11 @@ for(const width of (handoff?[1160]:journey?[1440]:extraWidths?[768,1920]:[1160,1
     assert.ok(await grid.locator('[aria-label="'+name+'"]').count(),name)
   }
   assert.ok(!/授权体验版不接入|交易 Key 剩余时间 未知|证券和基金数据未更新/.test(await p.locator('body').innerText()))
-  await snap(15,async()=>grid.locator('.v73-list button').first().click())
+  await button('添加连接')
+  await p.locator('.v74-choices').waitFor()
+  assert.equal(await p.locator('.v74-choices button').count(),7)
+  await snap(15)
+  await button('下一步')
   assert.equal(await p.locator('.v73-dialog').evaluate(el=>!!el.closest('[inert]')),false)
   await p.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click()
   await snap(16,async()=>nav('资产'))
@@ -223,6 +258,7 @@ for(const width of (handoff?[1160]:journey?[1440]:extraWidths?[768,1920]:[1160,1
   await p.evaluate(()=>{window.recoverable=false;window.dispatchEvent(new Event('license-change'))})
   await check.waitFor({state:'hidden'})
   assert.ok(await lock.locator('#code').isEnabled() && await lock.locator('[data-act=go]').isDisabled())
+  if(width===1160)await p.screenshot({path:dest+'/客户端_27-1160.png',animations:'disabled',timeout:8500})
   await p.evaluate(()=>{window.mode='ACTIVE';window.dispatchEvent(new Event('license-change'))})
   await lock.waitFor({state:'hidden'})
   assert.equal(await p.locator('#trading-shell').evaluate(el=>el.inert),false)
@@ -233,6 +269,6 @@ for(const width of (handoff?[1160]:journey?[1440]:extraWidths?[768,1920]:[1160,1
 }finally{await browser.close()}
 fs.writeFileSync(dest+'/metrics.json',JSON.stringify({result,fail},null,2))
 console.log('screens',result.length,'failures',fail)
-assert.equal(result.length,handoff?6:journey?9:24)
+assert.equal(result.length,cards?6:handoff?6:journey?9:24)
 assert.equal(fail.length,0)
 

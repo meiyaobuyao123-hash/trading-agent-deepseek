@@ -215,6 +215,14 @@ def main():
                 raise SystemExit('个人安装包含模拟行情代码')
         if any(p.name in {'qa-feed.mjs','public-fixture.mjs','ths-fixture.mjs'} for p in runtime.rglob('*.mjs')):
             raise SystemExit('发现测试行情模块')
+    if arguments.license_qa or arguments.personal:
+        # 通知中心需要以本地应用标识识别主程序。嵌套助手保持原始字节和身份。
+        frozen_helpers=[app/'Contents/Resources/runtime'/f for f in ('license-helper','trading/pinned/provider-helper','trading/node_modules/@trading-agent/trading-core/dist/exchange-helper')]
+        before=[f.read_bytes() for f in frozen_helpers]
+        run(['/usr/bin/codesign','--force','--sign','-',app],env)
+        run(['/usr/bin/codesign','--verify',app],env)
+        if any(f.read_bytes()!=b for f,b in zip(frozen_helpers,before)):
+            raise SystemExit('签名改变了助手')
     if arguments.app_only:
         return
     output = ROOT / 'dist'

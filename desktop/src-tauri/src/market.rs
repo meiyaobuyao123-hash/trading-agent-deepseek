@@ -65,7 +65,7 @@ impl Channel {
     pub fn attach_at(command: &mut Command, target: Option<PathBuf>) -> io::Result<Self> {
         let (reader, request) = io::pipe()?;
         let (response, writer) = io::pipe()?;
-        let guard=if target.is_none(){Some((request.try_clone()?,response.try_clone()?))}else{None};
+        let guard=Some((request.try_clone()?,response.try_clone()?));
         wire(
             command,
             if target.is_some() { 5 } else { 3 },
@@ -82,6 +82,11 @@ impl Channel {
             broker: None,
             recent: VecDeque::new(),
         })
+    }
+    // Keep the brokers and both directions of their pipes alive across chat restarts.
+    pub fn reconnect(&self, command: &mut Command) -> io::Result<()> {
+        let (tx,rx)=self._strategy_guard.as_ref().ok_or(io::ErrorKind::BrokenPipe)?;
+        wire(command, if self.target.is_some(){5}else{3},tx.try_clone()?,rx.try_clone()?)
     }
     pub fn connect_quotes(&mut self,source:&mut Self)->io::Result<()>{
         let (incoming,write)=io::pipe()?; let (req,outgoing)=io::pipe()?;
@@ -277,12 +282,15 @@ impl Channel {
         self.broker = Some(child);
         Ok(())
     }
+    #[cfg(feature="license-qa")]
+    pub fn test_pid(&self)->Option<u32>{ self.broker.as_ref().map(|p|p.id()) }
     pub fn poll(&mut self, node: &Path, resources: &Path) {
         if let Some(child) = self.broker.as_mut() {
             if matches!(child.try_wait(), Ok(None)) {
                 return;
             }
             self.broker.take();
+            self.pending.lock().unwrap().clear();
             // Discard the tail of a possibly incomplete reply and reject pending calls.
             let _ = self.writer.write_all(b"\n{\"event\":\"broker-down\"}\n");
         }

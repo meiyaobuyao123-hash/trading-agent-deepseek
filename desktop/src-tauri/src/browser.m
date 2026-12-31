@@ -40,3 +40,78 @@ bool moneyagent_external(const char *link) {
         return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)) == 0 && opened;
     }
 }
+
+#import <UserNotifications/UserNotifications.h>
+@interface MoneyAgentAlerts : NSObject <UNUserNotificationCenterDelegate>
+@end
+@implementation MoneyAgentAlerts
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center willPresentNotification:(UNNotification *)notification withCompletionHandler:(void (^)(UNNotificationPresentationOptions))done {
+    done(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionList);
+}
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center didReceiveNotificationResponse:(UNNotificationResponse *)response withCompletionHandler:(void (^)(void))done {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSApp activateIgnoringOtherApps:YES];
+        for (NSWindow *window in NSApp.windows) {
+            if ([window.title hasPrefix:@"MoneyAgent"]) {
+                [window deminiaturize:nil];
+                [window makeKeyAndOrderFront:nil];
+                break;
+            }
+        }
+        done();
+    });
+}
+@end
+// A user's explicit refusal must never be routed through another application.
+int ma_notify(const char *message) {
+    @autoreleasepool {
+        @try {
+            if (NSThread.isMainThread || !NSBundle.mainBundle.bundleIdentifier) return -1;
+            UNUserNotificationCenter *center=UNUserNotificationCenter.currentNotificationCenter;
+            static MoneyAgentAlerts *delegate;
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{delegate=[MoneyAgentAlerts new];center.delegate=delegate;});
+            NSString *body=[NSString stringWithUTF8String:message];
+            dispatch_semaphore_t sem=dispatch_semaphore_create(0);
+            __block int status=0;
+            [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert|UNAuthorizationOptionBadge completionHandler:^(BOOL yes, NSError *error){
+                if(!yes){status=error && error.code!=UNErrorCodeNotificationsNotAllowed ? -1:0;dispatch_semaphore_signal(sem);return;}
+                UNMutableNotificationContent *note=[UNMutableNotificationContent new];
+                note.title=@"MoneyAgent";note.body=body;
+                UNNotificationRequest *request=[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:note trigger:nil];
+                [center addNotificationRequest:request withCompletionHandler:^(NSError *failure){
+                    status=failure ? 0:1;dispatch_semaphore_signal(sem);
+                }];
+            }];
+            if(dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,8*NSEC_PER_SEC)))return 0;
+            return status;
+        } @catch(NSException *e) { return -1; }
+    }
+}
+
+
+#ifdef MA_QA
+// Count only notifications submitted by this isolated app during this run.
+void ma_observe_alerts(void) {
+    @autoreleasepool {
+        NSString *root=NSProcessInfo.processInfo.environment[@"MA_ISOLATED_TRIAL"];
+        if(![NSBundle.mainBundle.bundleIdentifier hasSuffix:@".licensetest"]||![root hasPrefix:@"/private/tmp/ma12."]) return;
+        NSDate *from=[NSDate date];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSApp hide:nil];
+            [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){
+                BOOL hidden=NSApp.hidden;
+                NSInteger badge=[NSApp.dockTile.badgeLabel integerValue];
+                @try {
+                    [UNUserNotificationCenter.currentNotificationCenter getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *notes){
+                        int count=0;
+                        for (UNNotification *n in notes) if([n.date compare:from]!=NSOrderedAscending) ++count;
+                        NSString *s=[NSString stringWithFormat:@"%d %ld %d",hidden,(long)badge,count];
+                        [s writeToFile:[root stringByAppendingPathComponent:@"runtime/observed"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                    }];
+                } @catch(NSException *e) { [timer invalidate]; }
+            }];
+        });
+    }
+}
+#endif

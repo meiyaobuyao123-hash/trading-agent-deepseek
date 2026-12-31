@@ -7,11 +7,12 @@ desktop=Path(__file__).resolve().parents[1]
 site=Path(sys.argv[1]).resolve(strict=True)
 def run(cmd, **kw):
  return subprocess.run(cmd, check=True, capture_output=True, timeout=40, **kw).stdout
-def issue(op,program,folder,other=False):
+def issue(op,program,folder,other=False,term="annual",days=0):
  cmd={"op":op,"version":program.name}
  if op=="activate":
-  cmd["code"]=json.loads((issuer/'trial.json').read_bytes())['annual']
+  cmd["code"]=json.loads((issuer/'trial.json').read_bytes())[term]
  env={"PATH":"/usr/bin:/bin"}
+ if days:env["SIMULATE_WALL_MS"]=str(int(__import__("time").time()*1000)+days*86400000)
  if other:env["FIXTURE_UUID"]="00000000-0000-1000-8000-0123456789BC"
  raw=run([program,folder],input=json.dumps(cmd).encode(),env=env)
  return json.loads(raw)
@@ -65,7 +66,13 @@ with tempfile.TemporaryDirectory(prefix='ma14-test-',dir='/private/tmp') as temp
    assert updated['state']=='ACTIVE' and all(first[k]==updated[k] for k in ('activatedAt','deadline','device','features'))
    if op=='check':assert updated['online']
   print('PASS same synthetic identity preserves signed state, new device denied, blank does not inherit')
+  perpetual=root/'perpetual'
+  perpetual.mkdir()
+  assert issue('activate',b,perpetual,term='forever')['state']=='ACTIVE'
  finally:launch('stop')
+ for day in (0,31,400):
+  assert issue('status',b,perpetual,days=day)['state']=='ACTIVE'
+  print('PASS perpetual offline day',day)
  assert issue('status',b,new)['state']=='ACTIVE'
  offline=issue('check',b,new)
  assert offline['state']=='ACTIVE' and not offline['online']

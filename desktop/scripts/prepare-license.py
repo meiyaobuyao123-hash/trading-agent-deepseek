@@ -21,6 +21,11 @@ import hashlib,shutil
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 dest=out/('test-lease' if fixture else 'resources/license-helper')
+# 编译和复制先写到独立目录，避免覆盖只读助手或混用测试身份。
+import tempfile
+pending=tempfile.TemporaryDirectory(dir=out)
+final_dest=dest
+dest=Path(pending.name)/final_dest.name
 # 正式授权助手与版本号解耦，首次封存必须显式执行。源码或签发身份改变需要重新评审。
 pins=root/'license/helper-lock.json'
 frozen=out/'pinned-helpers/license-helper'
@@ -33,7 +38,10 @@ if personal and not freeze:
     if frozen.is_symlink() or lock!={**identity_hash,'sha256':digest(frozen)}:
         sys.exit('授权助手与封存版本不一致，禁止构建。不得自动更换身份。')
     shutil.copy2(frozen,dest)
+    # Tauri 需要覆盖自己管理的构建副本。只读封存原件始终不动。
+    dest.chmod(0o700)
     if digest(dest)!=lock['sha256']:sys.exit('授权助手复制异常')
+    os.replace(dest,final_dest)
     sys.exit(0)
 subprocess.run(['xcrun','swiftc','-O','-parse-as-library','-module-cache-path',out/'clang',*(['-D','PERSONAL'] if personal else []),*(['-D','FIXTURE'] if fixture or '--qa' in sys.argv else []),root/'license/License.swift',swift,'-o',dest],check=True)
 if freeze:
@@ -41,3 +49,4 @@ if freeze:
     shutil.copy2(dest,frozen)
     frozen.chmod(0o500)
     pins.write_text(json.dumps({**identity_hash,'sha256':digest(frozen)},indent=2)+'\n')
+os.replace(dest,final_dest)

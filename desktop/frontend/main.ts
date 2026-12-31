@@ -10,10 +10,14 @@ explain.onclick=()=>{
   details.hidden=!details.hidden;
   explain.setAttribute('aria-expanded',String(!details.hidden));
 };
+const retry=document.createElement('button');
+retry.type='button';retry.textContent='重试';retry.hidden=true;retry.className='chat-retry';
+retry.onclick=()=>{retry.hidden=true;void invokePortal('retryChat')};
+explain.before(retry);
 const shellGlobals=window as any;
 shellGlobals.agentStatus=(status:string)=>{
   document.documentElement.dataset.harnessState=status;
-  loadingPane.hidden=status==='ready';
+  loadingPane.hidden=status==='ready';retry.hidden=status!=='failed';
   if(status==='separate'){
     byId('heading').textContent='Harness 已在独立窗口打开';
     byId('message').textContent='';
@@ -23,7 +27,7 @@ shellGlobals.agentStatus=(status:string)=>{
 shellGlobals.showStartupError=(message:string,log:string)=>{
   shellGlobals.agentStatus('failed');
   byId('heading').textContent='Agent 没有启动成功';
-  byId('message').textContent='聊天暂时不能用，其他页面不受影响。';
+  byId('message').textContent=message.split('。')[0];
   byId('reason').textContent=message;
   byId('details').textContent='日志位置：'+log;
   byId('spinner').hidden=true;
@@ -37,6 +41,8 @@ mount(request=>invoke('trading',{request}),{
   status:()=>invokePortal('status'), open:async()=>{await invokePortal('openBrowser')}
 },{
   ...(__M1_TEST__?{}:{authorization:(op:string)=>invoke<any>('authorization',{op})}),
+  onPage:page=>{void invokePortal(page==='events'?'viewRecords':'leaveRecords')},
+  testNotification:async()=>{await invokePortal('testNotification')},
   agentPane:loadingPane,
   ...(__M1_TEST__ ? {bindConnectionDialog:(open:(button:HTMLElement)=>void)=>{
     shellGlobals.testConnectionDialog=()=>{

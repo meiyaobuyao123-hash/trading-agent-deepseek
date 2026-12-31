@@ -110,6 +110,15 @@ pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
     local(&webview)?;let app=webview.app_handle().clone();
     tauri::async_runtime::spawn_blocking(move||{
         if let Some(action)=request.get("portal").and_then(Value::as_str){
+            if request.as_object().is_some_and(|obj|obj.len()==1){
+                let state=app.state::<Arc<crate::DesktopState>>();
+                match action {
+                    "retryChat"=>{if !state.agent_ready.load(std::sync::atomic::Ordering::SeqCst){state.retry.store(true,std::sync::atomic::Ordering::SeqCst);}return Ok(Value::Null)}
+                    "viewRecords"|"leaveRecords"=>{state.viewing_records.store(action=="viewRecords",std::sync::atomic::Ordering::SeqCst);return Ok(Value::Null)}
+                    "testNotification"=>return crate::notifications::send("MoneyAgent 测试通知，提醒服务可用。").map(|_|Value::Null),
+                    _=>{}
+                }
+            }
             if action=="sources"{
                 if !request.as_object().is_some_and(|args|args.len()==2){return Err("数据源参数非法".into())}
                 return crate::portal::source_action(&app,&request["input"],false)
