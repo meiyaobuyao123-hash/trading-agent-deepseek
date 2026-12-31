@@ -30,6 +30,16 @@ def stage(root,env,node,cached,personal=False):
         shutil.copy2(repo/'dist'/src,out/file)
     shutil.copy2(repo/'packages/core/src/entrances.json',out/'entrances.json')
     (out/'revision').write_text(target)
+    # The offline staging tree also contains a compatibility copy of our own
+    # broker. Ship the same audited entry at both paths in a personal build.
+    rel=Path('node_modules/@trading-agent/trading-core/dist/data-broker.mjs')
+    destination=trading/rel
+    if (destination.resolve()!=destination or destination.stat().st_nlink!=1
+        or destination.samefile(root/rel) or destination.samefile(root/'trading-runtime'/rel)):
+        raise ValueError('不能修改指向安装依赖的构建缓存')
+    source=out/'data-broker.mjs' if personal else root/'trading-runtime'/rel
+    if personal and b'__testDataFeed' in source.read_bytes():raise ValueError('个人包包含模拟行情')
+    shutil.copy2(source,destination)
     cache=root/'.build/pins'/target
     if personal: cache=cache/'personal'
     cache.mkdir(parents=True,exist_ok=True)

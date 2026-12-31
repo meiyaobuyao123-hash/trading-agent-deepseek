@@ -50,6 +50,7 @@ def exercise():
                 os.write(readers[src],json.dumps({'id':row['id'],**reply}).encode()+b'\n')
         _,code=os.waitpid(pid,0)
         pid=None
+        print('process',code,'methods',len(calls),'counts',{k:v for k,v in calls.items() if v!=2})
         assert code==0 and len(calls)==44 and calls.pop('data_sources')==1 and set(calls.values())=={2}
         print('45 tools x 3 paths; 89 verified product pipe frames')
     finally:

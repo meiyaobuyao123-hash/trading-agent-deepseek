@@ -75,7 +75,10 @@ def check(runtime,web=None):
     for tree in (ROOT,ROOT/'trading-runtime'):
         for file in ('data-helper','data-broker.mjs'):
             path=broker.with_name(file)
-            require((tree/path).read_bytes()==(runtime/'trading'/path).read_bytes(),'同花顺构建物不同步')
+            require((tree/path).read_bytes()==(ROOT/path).read_bytes(),'本地同花顺依赖不同步')
+            ship=pin/file if file=='data-broker.mjs' and pins.name=='personal' else tree/path
+            require(ship.read_bytes()==(runtime/'trading'/path).read_bytes(),'同花顺构建物不同步')
+            if pins.name=='personal':require(b'__testDataFeed' not in ship.read_bytes(),'发现测试数据源')
     require(hashlib.sha256((runtime/'trading'/broker.with_name('data-helper')).read_bytes()).hexdigest()=='bc563da8106abe8940066362a89f89ec388773e1b6b2beea867ad91da063b1f0','data-helper 指纹变化')
     require('function ThsSection(' in desktop and extract(desktop,'function ThsSection(','function Shell(')==extract(browser,'function ThsSection(','function Shell('),'数据源界面不一致')
     patch=(runtime/'harness/trading/trading.patch.yml').read_text()

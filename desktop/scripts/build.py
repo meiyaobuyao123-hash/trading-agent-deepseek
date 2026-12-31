@@ -206,7 +206,7 @@ def main():
     if (b'MA_ISOLATED_TRIAL' in binary) != arguments.license_qa:raise SystemExit('测试版与发行版区分失败')
     if not arguments.license_qa:
         runtime=app/'Contents/Resources/runtime'
-        for artifact in [binary,*(p.read_bytes() for p in (runtime/'trading/pinned').glob('*.mjs'))]:
+        for artifact in [binary,*(p.read_bytes() for p in (runtime/'trading').rglob('*.mjs'))]:
             if any(b in artifact for b in (b'qa-feed.mjs', b'feed-count', b'isolated feed', b'__testDataFeed', b'MA_ISOLATED_TRIAL',b'public-fixture.mjs')):
                 raise SystemExit('个人安装包含模拟行情代码')
         if any(p.name in {'qa-feed.mjs','public-fixture.mjs','ths-fixture.mjs'} for p in runtime.rglob('*.mjs')):

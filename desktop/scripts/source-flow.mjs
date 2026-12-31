@@ -43,7 +43,7 @@ globalThis.fetch=async(input,init)=>{
  if(/\/models\/?$/.test(path))return Response.json({object:'list',data:[{id:model,type:'model',object:'model',display_name:model,api_capabilities:{anthropic_messages:{}},context_window:1048576,max_output_tokens:8192}]})
  if(!path.endsWith('/messages'))return blocked()
  const req=JSON.parse(init.body)
- if(JSON.stringify(req.system).includes('Create a concise title'))return stream(null,'茅台')
+ if(JSON.stringify(req.system).includes('Create a concise title')){writeFileSync(join(root,'../logs/title-'+randomUUID()),init.body);return stream(null,'茅台')}
  const names=req.tools.map(t=>t.name)
  seen.push(names)
  writeFileSync(join(root,'../logs/body'+sent),init.body,{flag:'wx',mode:0o600})
@@ -72,6 +72,10 @@ try{
  await ctl.selectModel({sessionId,provider:'deepseek-official',model})
  for(const [phase,text,last] of [['off','茅台现在多少钱',2],['on','同花顺已连接，请继续',4],['removed','现在还能用吗',5]]){
   writeFileSync(join(root,'../state/action'),phase)
+  if(phase!=='off'&&existsSync(join(root,'../bridge'))){
+    for(let i=0;i<120&&!existsSync(join(root,'../state/confirmed-'+phase));i++)await wait(100)
+    assert(existsSync(join(root,'../state/confirmed-'+phase)))
+  }
   await wait(400) // includes one complete Broker notification interval before the user's prompt
   await ctl.prompt({requestId:randomUUID(),sessionId,mode:'queue',content:[{type:'text',text}]},AbortSignal.timeout(9000))
   let done=false

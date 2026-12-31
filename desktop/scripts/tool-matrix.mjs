@@ -45,6 +45,8 @@ try{
   const t=tools.get(name);
   const data={...args,...name==='data_sources'?{action:'request',source:'ths'}:{},...name.startsWith('sec_')?{codes:['HK.00700'],code:'HK.00700'}:{}};
   const input=Object.fromEntries((t.parameters.required??[]).map(k=>[k,data[k]]));
+  // The status action has no source. A request needs the optional source argument.
+  if(name==='data_sources')input.source='ths';
   try{
    outage=false;
    const good=await t.execute(input,exec);
