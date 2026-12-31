@@ -40,7 +40,7 @@ mount(request=>invoke('trading',{request}),{
   agentPane:loadingPane,
   ...(__M1_TEST__ ? {bindConnectionDialog:(open:(button:HTMLElement)=>void)=>{
     shellGlobals.testConnectionDialog=()=>{
-      document.querySelector<HTMLButtonElement>('.tc-rail button[aria-label="交易所"]')!.click();
+      document.querySelector<HTMLButtonElement>('.tc-rail button[aria-label="连接"]')!.click();
       requestAnimationFrame(()=>{
         const button=document.querySelector<HTMLButtonElement>('.tc-empty .tc-primary');
         if(button?.textContent==='连接账户')button.click();

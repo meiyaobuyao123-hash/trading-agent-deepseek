@@ -406,7 +406,7 @@ fn main() {
             let menu=tauri::menu::Menu::default(app.handle())?;
             let submenu=tauri::menu::SubmenuBuilder::new(app,"页面")
                 .item(&tauri::menu::MenuItem::with_id(app,"page-agent","Agent",true,Some("CmdOrCtrl+1"))?)
-                .item(&tauri::menu::MenuItem::with_id(app,"page-exchanges","交易所",true,Some("CmdOrCtrl+2"))?)
+                .item(&tauri::menu::MenuItem::with_id(app,"page-exchanges","连接",true,Some("CmdOrCtrl+2"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-assets","资产",true,Some("CmdOrCtrl+3"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-strategies","策略",true,Some("CmdOrCtrl+4"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-events","记录",true,Some("CmdOrCtrl+5"))?)
