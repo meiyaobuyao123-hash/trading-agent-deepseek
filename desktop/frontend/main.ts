@@ -40,7 +40,9 @@ mount(request=>invoke('trading',{request}),{
   ths:action=>invoke('trading',{request:{portal:action}}),
   status:()=>invokePortal('status'), open:async()=>{await invokePortal('openBrowser')}
 },{
-  ...(__M1_TEST__?{}:{authorization:(op:string)=>invoke<any>('authorization',{op})}),
+  ...(__M1_TEST__?{}:{...(typeof __MA_TRADE__!=='undefined'&&__MA_TRADE__?{
+    trade:(op:string)=>op==='status'?invoke<any>('trading',{request:{portal:'tradeStatus'}}):Promise.reject(new Error('交易通道未开放'))
+  }:{}),authorization:(op:string)=>invoke<any>('authorization',{op})}),
   onPage:page=>{void invokePortal(page==='events'?'viewRecords':'leaveRecords')},
   testNotification:async()=>{await invokePortal('testNotification')},
   agentPane:loadingPane,
@@ -85,3 +87,4 @@ mount(request=>invoke('trading',{request}),{
   openGuide:url=>void invoke('open_guide',{url})
 });
 if(!__M1_TEST__){const {showLicenseGate}=await import('./entitlement');showLicenseGate()}
+declare const __MA_TRADE__:boolean;

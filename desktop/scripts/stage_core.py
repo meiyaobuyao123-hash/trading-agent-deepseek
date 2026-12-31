@@ -25,7 +25,14 @@ def stage(root,env,node,cached,personal=False):
     shutil.copy2(repo/'dist/source-registry.mjs',out/'source-registry.mjs')
     shutil.copy2(repo/'dist/source-registry.mjs',trading.parent/'harness/trading/source-registry.mjs')
     shutil.copy2(root/'trading-runtime/package.json',trading/'package.json')
-    for file in ['broker.mjs','provider-helper','NOTICE.txt','data-broker.mjs','catalog-worker.mjs','public-broker.mjs','ui.js','style.css']:
+    if personal:
+        helper=repo/'dist/trade-helper'
+        if hashlib.sha256(helper.read_bytes()).hexdigest()!='4aa51b9e6492d2364eaebdd406107657d720bcbfd941c8ff306fd5f036a98c62':
+            raise ValueError('交易助手指纹不一致')
+        shutil.copy2(helper,out/'trade-helper')
+    else:
+        (out/'trade-helper').unlink(missing_ok=True)
+    for file in ['trade-broker.mjs','broker.mjs','provider-helper','NOTICE.txt','data-broker.mjs','catalog-worker.mjs','public-broker.mjs','ui.js','style.css']:
         src='data-personal.mjs' if file=='data-broker.mjs' and personal else file
         shutil.copy2(repo/'dist'/src,out/file)
     shutil.copy2(repo/'packages/core/src/entrances.json',out/'entrances.json')

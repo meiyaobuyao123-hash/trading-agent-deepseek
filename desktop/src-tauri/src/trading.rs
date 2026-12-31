@@ -113,6 +113,7 @@ pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
             if request.as_object().is_some_and(|obj|obj.len()==1){
                 let state=app.state::<Arc<crate::DesktopState>>();
                 match action {
+                    "tradeStatus"=>return app.try_state::<Arc<crate::execution::Execution>>().ok_or("未开放交易")?.summary("trade_status"),
                     "retryChat"=>{if !state.agent_ready.load(std::sync::atomic::Ordering::SeqCst){state.retry.store(true,std::sync::atomic::Ordering::SeqCst);}return Ok(Value::Null)}
                     "viewRecords"|"leaveRecords"=>{state.viewing_records.store(action=="viewRecords",std::sync::atomic::Ordering::SeqCst);return Ok(Value::Null)}
                     "testNotification"=>return crate::notifications::send("MoneyAgent 测试通知，提醒服务可用。").map(|_|Value::Null),

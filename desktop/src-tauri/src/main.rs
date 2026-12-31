@@ -1,4 +1,5 @@
 mod trading;
+mod execution;
 mod license;
 mod market;
 mod portal;
@@ -208,6 +209,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
             let mut market=market::Channel::attach(&mut command).map_err(|_| "无法建立行情管道")?;
             market.strategy_path=Some(data.clone());
             market.summary=Some(app.state::<Arc<trading::Broker>>().inner().clone());
+            market.execution=app.try_state::<Arc<execution::Execution>>().map(|s|s.inner().clone());
             let mut sources=market::Channel::attach_at(&mut command,Some(data.clone())).map_err(|_| "无法建立数据源管道")?;
             market.connect_quotes(&mut sources).map_err(|_|"盯盘数据通道启动失败")?;
             market.start(&node,&resources).map_err(|_| "无法启动公开行情服务")?;
@@ -400,6 +402,15 @@ fn main() {
             if let Err(e)=license::invoke(app.handle(),"status",None){license::storage_unavailable();eprintln!("本机授权尚不可用：{e}");}
             app.manage(portal::Portal::new());
             app.manage(trading::Broker::start(&resources,&data)?);
+            if resources.join("runtime/trading/pinned/trade-helper").is_file() {
+                // This optional worker must never prevent access to existing read-only
+                // accounts or the simulator. Missing or malformed readiness keeps all
+                // trading controls closed and is shown by the settings page.
+                match execution::Execution::checked(&resources,&data) {
+                    Ok(worker) => { app.manage(worker); }
+                    Err(_) => eprintln!("交易服务未就绪，未开放账户执行功能"),
+                }
+            }
             let state=Arc::new(DesktopState{child:Mutex::new(None),data_market:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),retry:AtomicBool::new(false),viewing_records:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
             app.manage(state.clone());
             let large = app.primary_monitor()?.is_some_and(|m| m.scale_factor() >= 1.5);

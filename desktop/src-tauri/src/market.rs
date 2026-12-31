@@ -17,6 +17,7 @@ use std::{
 type Pending = Arc<Mutex<std::collections::HashMap<u64,std::sync::mpsc::Sender<Value>>>>;
 pub struct Channel {
     pub summary: Option<Arc<crate::trading::Broker>>,
+    pub execution: Option<Arc<crate::execution::Execution>>,
     pub strategy_path: Option<PathBuf>,
     quotes: Option<(PipeReader,PipeWriter)>,
     pending: Pending,
@@ -74,7 +75,7 @@ impl Channel {
         )?;
         Ok(Self {
             target,
-            summary:None, strategy_path:None, quotes:None, pending:Default::default(), seq:0,
+            summary:None, execution:None, strategy_path:None, quotes:None, pending:Default::default(), seq:0,
             status: Arc::new(Mutex::new(json!({"state":"checking"}))),
             _strategy_guard:guard,
             reader,
@@ -208,6 +209,7 @@ impl Channel {
         if let Some((r,w))=&self.quotes{wire(&mut command,9,r.try_clone()?,w.try_clone()?)?;command.env("MONEYAGENT_QUOTES","1");}
         // Only the strategy process receives these ends. The request can select
         // one public summary projection, never a method, account, endpoint or grant.
+        let execution=self.execution.clone();
         if let Some(broker)=self.summary.clone(){
             let (reader,mut answer)=io::pipe()?;
             let (queries,writer)=io::pipe()?;
@@ -222,6 +224,11 @@ impl Channel {
                     let Ok(v)=serde_json::from_str::<Value>(&msg) else {continue};
                     let Some(id)=v["id"].as_str() else {continue};
                     if !v.as_object().is_some_and(|o|o.len()==2)||id.len()!=36||!id.bytes().all(|c|c==b'-'||c.is_ascii_hexdigit()){continue}
+                    if let Some(name)=v["section"].as_str().filter(|s|s.starts_with("trade_")){
+                        let value=execution.as_ref().and_then(|e|e.summary(name).ok()).unwrap_or_else(||json!({"state":"交易状态暂不可用"}));
+                        if writeln!(&mut answer,"{}",json!({"id":id,"value":value})).is_err(){break}
+                        continue
+                    }
                     if !matches!(v["section"].as_str(),Some("all"|"balances"|"positions"|"orders"|"availability")){continue}
                     let value=broker.holdings(&json!({"op":if v["section"]=="availability"{"availability"}else{"summary"},"section":v["section"]})).unwrap_or_else(|_|json!({"state":"摘要暂不可用"}));
                     if writeln!(&mut answer,"{}",json!({"id":id,"value":value})).is_err(){break}

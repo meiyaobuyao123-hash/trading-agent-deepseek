@@ -8,7 +8,7 @@ const alias={'@trading-agent/trading-core/ui':join(pinned,'ui.js')};
 const entry=test&&process.env.DSH_UI_REVIEW==='1'
  ? {stdin:{contents:"import './frontend/main.ts';import '../../trading-core/scripts/acceptance/scenes.mjs';",resolveDir:process.cwd()}}
  : {entryPoints:['frontend/main.ts']};
-await build({alias,...entry,outfile:'frontend/app.js',bundle:true,format:'esm',platform:'browser',target:'es2023',define:{__M1_TEST__:test?'true':'false'}});
+await build({alias,...entry,outfile:'frontend/app.js',bundle:true,format:'esm',platform:'browser',target:'es2023',define:{__MA_TRADE__:JSON.stringify(process.env.LIVE_TRADING==='1'),__M1_TEST__:test?'true':'false'}});
 const web='.build/resources/web';
 await mkdir(join(web,'fonts'),{recursive:true});
 await build({alias,entryPoints:['web/browser.ts'],outfile:join(web,'browser.js'),bundle:true,format:'esm',platform:'browser',target:'es2023'});

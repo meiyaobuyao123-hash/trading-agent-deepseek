@@ -182,7 +182,7 @@ def main():
         node = prepare(env)
     shutil.copy2(ROOT/'assets/MoneyAgent.icns', BUILD/'icons/icon.icns')
     shutil.copy2(ROOT/'assets/icon_32x32.png', BUILD/'icons/32x32.png')
-    if arguments.personal:env['MA_PERSONAL_BUILD']='1'
+    if arguments.personal:env.update(MA_PERSONAL_BUILD='1',LIVE_TRADING='1')
     importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached,personal=arguments.personal)
     parity(resources)
     subprocess.run(['python3','-B',ROOT/'scripts/prepare-license.py',*(['--personal'] if arguments.personal else []),*(['--qa'] if arguments.license_qa else [])],check=True)
@@ -218,6 +218,7 @@ def main():
     if arguments.license_qa or arguments.personal:
         # 通知中心需要以本地应用标识识别主程序。嵌套助手保持原始字节和身份。
         frozen_helpers=[app/'Contents/Resources/runtime'/f for f in ('license-helper','trading/pinned/provider-helper','trading/node_modules/@trading-agent/trading-core/dist/exchange-helper')]
+        if arguments.personal:frozen_helpers.append(app/'Contents/Resources/runtime/trading/pinned/trade-helper')
         before=[f.read_bytes() for f in frozen_helpers]
         run(['/usr/bin/codesign','--force','--sign','-',app],env)
         run(['/usr/bin/codesign','--verify',app],env)
