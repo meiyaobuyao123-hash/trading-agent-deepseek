@@ -1,7 +1,7 @@
 // Loaded only in an isolated .licensetest process, after qa-egress. No network fallback.
 import {writeFileSync} from 'node:fs'
 if(!/^\/private\/tmp\/ma12\.[a-zA-Z0-9]{6}\/run-[\w-]+\/workspace$/.test(process.cwd()))process.exit(65)
-process.env.DEEPSEEK_API_KEY='local-synthetic-not-a-credential'
+process.env.DEEPSEEK_API_KEY='qa-mock-only'
 globalThis.fetch=async(input,init={})=>{
  writeFileSync('../runtime/mock-draft','fetch')
  const url=new URL(input.url??input)

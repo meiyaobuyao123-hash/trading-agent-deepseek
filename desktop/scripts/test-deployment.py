@@ -148,6 +148,8 @@ class Deploy(unittest.TestCase):
             quit_app.assert_not_called()
         self.assertEqual(d.inventory(self.data),self.before)
         self.assertFalse(list(self.base.glob('data.backup-*')))
+    def test_0141(self):self.cycle('0.14.1')
+    def test_0150(self):self.cycle('0.15.0')
     def test_0140(self):self.cycle('0.14.0')
     def test_personal_cycle(self):
         with patch.object(d,'IDENT',d.IDENT.removesuffix('.licensetest')):

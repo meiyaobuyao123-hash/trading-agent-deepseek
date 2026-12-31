@@ -8,7 +8,16 @@ app=desktop/'target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app'
 assert app.is_dir() and not app.is_symlink()
 import plistlib
 info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
-assert info['CFBundleShortVersionString']=='0.15.0'
+cfg=__import__('json').loads((desktop/'src-tauri/tauri.conf.json').read_bytes())
+assert info['CFBundleShortVersionString']==cfg['version'] and cfg['version'] in ('0.15.0','0.15.1')
+assert info['CFBundleIdentifier']=='com.wenruiwei.tradingagent.deepseek'
+pinned=app/'Contents/Resources/runtime/trading/pinned'
+personal=(pinned/'trade-broker.mjs').read_bytes()
+assert b'demo-fapi.binance.com' in personal and b'api.hyperliquid-testnet.xyz' in personal
+assert not any(s in personal for s in [b'LOCAL_BINANCE_FIXTURE', b'http://127.',b'http://localhost',b'QA_SPOT',b'gate-local'])
+assert hashlib.sha256((pinned/'trade-helper').read_bytes()).hexdigest()=='0b0f63b7ff4781139984bd11257a1dc5172757fc5d29df48a0383cba3d53d2dd'
+assert not any(p.name in ('qa-chat.mjs','qa-driver.js','binance-demo.mjs','okx-demo.mjs','hyperliquid-demo.mjs') for p in app.rglob('*'))
+
 # Keep the 0.14.1 auditor unchanged. Check specific 0.15 routes only in
 # their individual adapters, and deny broader path families across own code.
 adapters=core/'packages/core/src/trade/adapters'
@@ -22,6 +31,12 @@ codes=re.compile(rb'(?:\bsk-(?:ant-|proj-)?[a-zA-Z0-9_-]{35,}|\bgh[pousr]_[a-zA-
 names={'.credentials.yaml','connections.json','trial.json','.env','pass.json','lease.test','master.test','paper.sqlite','qa-feed.mjs','public-fixture.mjs','ths-fixture.mjs'}
 flags=(b'qa-feed.mjs',b'feed-count',b'isolated feed',b'__testDataFeed',b'MA_ISOLATED_TRIAL',b'public-fixture.mjs')
 bad_route=re.compile(rb'/(?:s?api/v[1-9]|fapi/v[1-9]|dapi/v[1-9])/(?:trade/)?(?:batchOrders?|allOpenOrders|order(?:/test)?|cancel-order|cancel-batch-orders|order-algo|capital/withdraw|asset/transfer)\b|(?:hyperliquid\.xyz|hyperliquid-testnet\.xyz)/exchange\b',re.I)
+# Local request receivers assert the same exact route strings as the actual client.
+# They must not issue requests or be present in the product.
+receivers={
+ core/'packages/core/test/protocol15.ts':{b'/fapi/v1/order',b'/api/v3/order/test'},
+ core/'scripts/binance-demo.mjs':{b'/fapi/v1/order',b'/fapi/v1/order/test'}
+}
 seen=0; own=0;issues=[]
 for file in app.rglob('*'):
  if file.is_symlink() or not file.is_file():continue
@@ -46,6 +61,10 @@ for repo in [desktop,core]:
   own+=1
   body=file.read_bytes()
   routes=set(bad_route.findall(body))
+  if file in receivers:
+   assert routes==receivers[file] and not re.search(rb'\b(?:fetch|request|connect|execFile|spawn|XMLHttpRequest)\s*\(',body)
+   assert not any(app.rglob(file.name))
+   routes=routes-receivers[file]
   if routes-permitted.get(file,set()) or denied.search(body):issues.append(('trade route',file))
   if codes.search(body):issues.append(('source pattern',file))
 print('bundle files',seen,'product sources',own,'review',len(issues))
