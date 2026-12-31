@@ -1,7 +1,7 @@
 import {invoke} from '@tauri-apps/api/core';
-type Status={state:string;deadline:number|null;notice?:string;online:boolean;offlineUntil:number;versions?:string[]};
+type Status={state:string;recoverable?:boolean;deadline:number|null;notice?:string;online:boolean;offlineUntil:number;versions?:string[]};
 const message:Record<string,string>={
- ACTIVE:'授权正常',DAMAGED:'程序校验失败，请使用可信安装包。',UNACTIVATED:'激活 MoneyAgent',OTHER_MAC:'已绑定其他设备，请在原设备使用。',
+ ACTIVE:'授权正常',STORAGE_UNAVAILABLE:'暂时无法读取本机授权',DAMAGED:'程序校验失败，请使用可信安装包。',UNACTIVATED:'激活 MoneyAgent',OTHER_MAC:'已绑定其他设备，请在原设备使用。',
  CLOCK:'请检查系统时间并立即核对。',STALE:'离线已满 30 天，请联网核对。',UNSAFE:'请先更新软件，暂不能新建策略。',
  EXPIRED:'授权已到期，请续费。',EXPIRED_WINDDOWN:'授权已到期，只能减仓。',WINDDOWN:'授权已停用，只能减仓。',ENDED:'授权已停用，请核对购买记录。'
 };
@@ -14,7 +14,7 @@ export function showLicenseGate(){
  const label=get('[data-field=msg]'), cells=pane.querySelectorAll<HTMLElement>('.g4 i');
  const open=(op:string)=>invoke<Status>('authorization',{op});
  const control=(input:any)=>invoke<any>('trading',{request:{portal:'strategy',input}});
- let checking=false,last='',wasLocked=true;
+ let checking=false,last='',wasLocked=true,storageLocked=false;
  function showKey(){
   let raw=input.value.toUpperCase().replace(/[\s-]/g,'');
   if(raw.startsWith('MA')&&(raw.length>16||input.value.toUpperCase().includes('MA-')))raw=raw.slice(2);
@@ -22,7 +22,7 @@ export function showLicenseGate(){
   cells.forEach((cell,i)=>{cell.textContent=raw[i]||'';cell.classList.toggle('cur',i===raw.length)});
   get('[data-field=shown]').textContent='MA-****-****-****-'+(raw.slice(12,16)||'****');
   pane.querySelectorAll('div.lt i').forEach((mark,i)=>{mark.className=i===raw.length*2?'n':i<raw.length*2?'b':''});
-  go.disabled=checking||!/^[0-9A-HJKMNP-TV-Z]{16}$/.test(raw);
+  go.disabled=storageLocked||checking||!/^[0-9A-HJKMNP-TV-Z]{16}$/.test(raw);
  }
  input.oninput=showKey;input.onkeydown=e=>{if(e.key==='Enter'&&!go.disabled)go.click()};
  const run=async(op:string)=>{
@@ -58,7 +58,16 @@ export function showLicenseGate(){
   const title=pane.querySelector('h1,h2');if(title)title.textContent=gateLabel(s);
   get('[data-field=tag]').textContent=s.state==='UNACTIVATED'?'待激活':'待核对';
   get('[data-field=until]').textContent=s.deadline?gateDate(s.deadline):'自激活起计时';
-  get('[data-check]').hidden=s.state==='UNACTIVATED';
+  storageLocked=s.state==='STORAGE_UNAVAILABLE'||s.recoverable===true;
+  input.disabled=storageLocked;
+  showKey();
+  get('[data-check]').hidden=s.state==='UNACTIVATED'&&!storageLocked;
+  get('[data-field=note]').textContent=s.state==='STORAGE_UNAVAILABLE'
+    ? '请解锁系统钥匙串后点立即核对。原授权不会被重置。'
+    : s.recoverable?'本机已有设备绑定。请先启动本机体验服务，点立即核对，无需重新输入授权码。'
+    : '首次激活前，请打开桌面「MoneyAgent体验」中的「启动体验环境」。激活后授权码将绑定此设备。';
+  // Narrow windows hide the right-hand summary. Show recovery steps beside the input too.
+  get('.al .sub').textContent=storageLocked?get('[data-field=note]').textContent:'输入购买后获得的授权码，支持直接粘贴';
   if(s.state.includes('WINDDOWN'))await positions();else actions.replaceChildren();
   last=s.state;
  }

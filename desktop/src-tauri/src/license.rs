@@ -77,8 +77,15 @@ pub fn invoke(app:&AppHandle,op:&str,code:Option<String>)->Result<Value,String>{
  }
  Ok(t)
 }
+pub fn storage_unavailable(){
+ // An inaccessible device record is not an invitation to create a new key.
+ let mut t=restricted();
+ t["state"]=json!("STORAGE_UNAVAILABLE");
+ t["notice"]=json!("无法核对本机授权。请先解锁系统钥匙串，再点立即核对。原授权未重置。");
+ *LAST.lock().unwrap()=Some((t,Instant::now()));
+}
 pub fn display(t:Value)->Value{
- json!({"state":t["state"],"activatedAt":t["activatedAt"],"deadline":t["deadline"],"online":t["online"],"versions":t["versions"],"notice":t["notice"],"offlineUntil":t["offlineUntil"]})
+ json!({"state":t["state"],"recoverable":t["recoverable"]==true,"activatedAt":t["activatedAt"],"deadline":t["deadline"],"online":t["online"],"versions":t["versions"],"notice":t["notice"],"offlineUntil":t["offlineUntil"]})
 }
 #[tauri::command]
 pub async fn authorization(webview:Webview,op:String,code:Option<String>)->Result<Value,String>{
@@ -128,6 +135,15 @@ pub fn schedule(app:AppHandle,state:Arc<DesktopState>){
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]fn private_status_is_not_a_license(){
+  let t=display(json!({"state":"UNACTIVATED","device":"demo","recoverable":true,"pk":"dummy","envelope":"dummy"}));
+  assert_eq!(t["recoverable"],true);
+  assert!(t.get("device").is_none()&&t.get("pk").is_none()&&t.get("envelope").is_none());
+  for state in ["UNACTIVATED","STORAGE_UNAVAILABLE","OTHER_MAC"]{
+   let v=json!({"state":state});
+   assert!(!visible(&v)&&!access(&v,"confirm"))
+  }
+ }
  #[test]fn before_publish(){
   let local=json!({"state":"ACTIVE","floor":1000000,"deadline":2000000,"offlineUntil":1700000});
   let decision=observed(local,2001000,50);

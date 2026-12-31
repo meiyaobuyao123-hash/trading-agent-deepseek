@@ -9,7 +9,7 @@ const root=path.resolve(import.meta.dirname,'..')
 const pin=root+'/target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app/Contents/Resources/runtime/trading/pinned'
 const out=path.resolve(process.argv[2])
 const read=p=>fs.readFileSync(p,'utf8')
-assert.equal(read(pin+'/revision').trim(),'fb7faf7079ba978c9fdde4a98f4b6fea3f2a222a')
+assert.equal(read(pin+'/revision').trim(),'c3be365b0860c433331f07c3d720f3ca03e96254')
 const tests=read(root+'/scripts/client-v73.mjs')
 const demo=tests.slice(tests.indexOf(' const view=async()=>'),tests.indexOf(' window.showGate='))
 assert.ok(demo.startsWith(' const view=')&&demo.includes('mountTradingShell('))

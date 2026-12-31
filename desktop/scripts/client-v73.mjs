@@ -22,7 +22,7 @@ function mock(mountTradingShell,gate){
  const stamp=Date.now(), ago=stamp-30*86400000
  window.mode='ACTIVE'
  window.bus=[]
- const state=()=>({state:window.mode,activatedAt:ago,deadline:stamp+(window.warning?2:290)*86400000,offlineUntil:stamp+28*86400000,online:true,version:'0.14.0'})
+ const state=()=>({state:window.mode,recoverable:!!window.recoverable,activatedAt:ago,deadline:stamp+(window.warning?2:290)*86400000,offlineUntil:stamp+28*86400000,online:true,version:'0.14.0'})
  window.__TAURI_INTERNALS__={invoke:async(name,p)=>{if(name==='authorization')return state();throw Error('unexpected host request')}}
  const view=async()=>({settings:{appearance:'system'},connections:[{id:'QA',alias:'演练账户',venue:'hyperliquid',kind:'perpetual',environment:'test',state:'connected',permission:{source:'address',withdraw:'not_applicable'},checkedAt:stamp}],
   snapshots:[{connectionId:'QA',fetchedAt:stamp,balances:[{asset:'USDC',total:'2400',net:'2400',free:'1730',used:'670',debt:'0'}],
@@ -208,6 +208,25 @@ for(const width of (handoff?[1160]:journey?[1440]:extraWidths?[768,1920]:[1160,1
   await p.getByRole('dialog').getByRole('button',{name:'关闭',exact:true}).click()
   await snap(16,async()=>nav('资产'))
   await snap(18,async()=>nav('记录'))
+  await p.evaluate(()=>{window.mode='STORAGE_UNAVAILABLE';window.showGate()})
+  const lock=p.locator('#license-gate'),check=lock.locator('[data-check]')
+  await lock.getByText('暂时无法读取本机授权',{exact:true}).waitFor()
+  await lock.locator('.al .sub').filter({hasText:'解锁系统钥匙串'}).waitFor()
+  assert.ok(await lock.locator('#code').isDisabled() && await lock.locator('[data-act=go]').isDisabled())
+  assert.ok(await check.isVisible() && await p.locator('#trading-shell').evaluate(el=>el.inert))
+  await p.evaluate(()=>{window.mode='UNACTIVATED';window.recoverable=true})
+  await check.click()
+  await lock.locator('.al .sub').filter({hasText:'本机已有设备绑定'}).waitFor()
+  assert.match(await lock.locator('[data-field=note]').textContent(),/本机已有设备绑定/)
+  if(width>930)assert.ok(await lock.locator('[data-field=note]').isVisible())
+  assert.ok(await lock.locator('#code').isDisabled() && await check.isVisible())
+  await p.evaluate(()=>{window.recoverable=false;window.dispatchEvent(new Event('license-change'))})
+  await check.waitFor({state:'hidden'})
+  assert.ok(await lock.locator('#code').isEnabled() && await lock.locator('[data-act=go]').isDisabled())
+  await p.evaluate(()=>{window.mode='ACTIVE';window.dispatchEvent(new Event('license-change'))})
+  await lock.waitFor({state:'hidden'})
+  assert.equal(await p.locator('#trading-shell').evaluate(el=>el.inert),false)
+  console.log('license recovery UI',width,'PASS')
  }catch(e){err(id,e)}
  finally{await p.close()}
 }

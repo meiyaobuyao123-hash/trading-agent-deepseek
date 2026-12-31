@@ -155,6 +155,7 @@ func run()async throws -> Object{
  if op != "activate" && candidates.contains(where:{$0.0.dev != dev}) && !candidates.contains(where:{$0.0.dev==dev}){result["state"]="OTHER_MAC";return result}
  let key:Signing.PrivateKey
  if let raw=try db.record("device"){key=try Signing.PrivateKey(rawRepresentation:raw)}
+ else if !candidates.isEmpty {throw Failure.storage}
  else if op=="activate"{key=Signing.PrivateKey();try db.put("device",key.rawRepresentation)}
  else{return result}
  let pub=key.publicKey.rawRepresentation

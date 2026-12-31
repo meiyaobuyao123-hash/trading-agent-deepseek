@@ -364,7 +364,7 @@ fn main() {
                     .write_all(br#"{"schemaVersion":1,"connections":[],"settings":{"appearance":"dark"},"snapshots":[]}"#)?;
             }
             #[cfg(not(feature="m1-test"))]
-            if let Err(e)=license::invoke(app.handle(),"status",None){eprintln!("本机授权尚不可用：{e}");}
+            if let Err(e)=license::invoke(app.handle(),"status",None){license::storage_unavailable();eprintln!("本机授权尚不可用：{e}");}
             app.manage(portal::Portal::new());
             app.manage(trading::Broker::start(&resources,&data)?);
             let state=Arc::new(DesktopState{child:Mutex::new(None),data_market:Mutex::new(None),public_market:Mutex::new(None),stopping:AtomicBool::new(false),port:AtomicU16::new(0),error:Mutex::new(None),bootstrap_url:Mutex::new(None),bootstrap_retried:AtomicBool::new(false),agent_visible:AtomicBool::new(true),agent_ready:AtomicBool::new(false),_instance_lock:lock});
