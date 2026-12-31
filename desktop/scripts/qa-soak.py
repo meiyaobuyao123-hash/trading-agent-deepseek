@@ -4,6 +4,15 @@ from pathlib import Path
 from decimal import Decimal
 if not __debug__:sys.exit(64)
 os.umask(0o077)
+def living_processes():
+ # Z records are terminated children waiting to be reaped, not running
+ # services. Exclude them both from the minimum count and from signalling.
+ table=subprocess.check_output(['/bin/ps','-axo','pid=,ppid=,rss=,stat='],text=True)
+ for row in table.splitlines():
+  if not row.strip():continue
+  pid,parent,rss,status=row.split()
+  if status.startswith('Z'):continue
+  yield int(pid),int(parent),int(rss)
 def sleep_isolated_app(proc, seconds):
  # Rust deliberately creates separate process groups. Pause individual members
  # of this test's new session, never a group inherited from the developer shell.
@@ -12,21 +21,36 @@ def sleep_isolated_app(proc, seconds):
   return (leader>1 and proc.poll() is None and os.getsid(0)!=leader
           and os.getsid(leader)==leader and os.getsid(pid)==leader)
  if not owned(leader):raise RuntimeError('fixture session not owned')
- tree=[tuple(map(int,x.split())) for x in subprocess.check_output(
-     ['/bin/ps','-axo','pid=,ppid='],text=True).splitlines() if x.strip()]
- family=[leader]
- for _ in range(8):
-  for child,parent in tree:
-   if parent in family and child not in family:family.append(child)
- if len(family)<5 or not all(owned(pid) for pid in family):
-  raise RuntimeError('incomplete fixture session, sleep skipped')
- print('sleep simulation, isolated processes',len(family),seconds,flush=True)
+ def snapshot():
+  tree=[(pid,parent) for pid,parent,_ in living_processes()]
+  family=[leader]
+  for _ in range(8):
+   for child,parent in tree:
+    if parent in family and child not in family:family.append(child)
+  return family
+ # Short-lived status helpers may finish between ps and getsid. Do not
+ # signal a process from a stale list. Require a stable tree before pausing.
  paused=[]
  try:
-  for pid in family:
+  if not owned(leader):raise RuntimeError('fixture process changed')
+  paused.append(leader)
+  os.kill(leader,signal.SIGSTOP)
+  until=time.monotonic()+4
+  while time.monotonic()<until:
+   family=snapshot()
+   time.sleep(.30)
+   if family!=snapshot():continue
+   try:
+    if len(family)>=5 and all(owned(pid) for pid in family):break
+   except ProcessLookupError:
+    continue
+  else:raise RuntimeError('fixture tree not stable or not owned')
+  for pid in family[1:]:
    if not owned(pid):raise RuntimeError('fixture process changed')
    paused.append(pid)
    os.kill(pid,signal.SIGSTOP)
+  if set(snapshot())!=set(paused):raise RuntimeError('incomplete fixture pause')
+  print('sleep simulation, isolated processes',len(paused),seconds,flush=True)
   time.sleep(seconds)
  finally:
   for pid in reversed(paused):
@@ -62,7 +86,7 @@ activate();activate(True)
 print('PASS activate, second device denied',data.name,flush=True)
 subprocess.run(['node',q/'seed.mjs',data],check=True)
 def rss(pid):
- rows=[list(map(int,x.split())) for x in subprocess.check_output(['ps','-axo','pid=,ppid=,rss='],text=True).splitlines() if x.strip()]
+ rows=list(living_processes())
  tree={pid}
  for _ in range(8):tree.update(i for i,f,r in rows if f in tree)
  return sum(r for i,f,r in rows if i in tree),len(tree)
