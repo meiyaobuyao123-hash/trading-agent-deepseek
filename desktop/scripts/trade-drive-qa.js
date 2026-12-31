@@ -27,7 +27,15 @@
     report(all('[role=option],[role=menuitem]').length?60:document.body.innerText.match(/deepseek.v4.pro/i)?61:document.body.innerText.includes('添加模型')?62:46);return
    }
    const e=all('[contenteditable=true], textarea')[0];if(!e){report(47);return}
-   const text='模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
+   const programs={
+    23:'定投每次 35，每隔 2 小时一次，共 4 次',
+    24:'做多网格，本金 300，范围 2400 到 2600，10 格，下方止损 2300',
+    25:'做多补仓，首笔 35，每跌 1% 补仓 35，最多加 2 次，止盈 5%，止损 2300',
+    26:'分批做多，5 分钟分批，总金额 200，止损 2300',
+    27:'已经持仓，按 2% 回撤移动止损',
+    28:'条件开多，ETH 价格高于 2400，金额 40，最多 3 次，止损 2300'
+   }
+   const text=programs[action]?'模拟验收'+action+' '+name+' ETH 永续，1 倍，'+programs[action]+(venue==='hyperliquid'?' USDC':' USDT'):'模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
    e.focus()
    if(e.nodeName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,text);e.dispatchEvent(new Event('input',{bubbles:true}))}
    else{document.execCommand('selectAll',false);document.execCommand('insertText',false,text)}
@@ -87,6 +95,13 @@
    case 34:return !active&&cards.length>=3&&has('已结束')
    case 35:return click('管理',selected)
    case 36:{const a=window.confirm;window.confirm=()=>true;try{return click('停用平台模拟')}finally{window.confirm=a}}
+   case 38:return active&&active.textContent.includes('已处理')&&native('暂停策略')
+   case 39:return has('已暂停')&&native('继续策略')
+   case 40:return active&&native('停止')
+   case 41:return has('已停止')&&native('停止并平仓')
+   case 42:return !active&&!has('已停止')&&!has('已暂停')&&has('已结束')
+   case 43:return msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('本机跟踪')&&click('确认在'+name+'模拟下单')
+   case 44:return active&&active.textContent.includes('移动止损')&&active.textContent.includes('止损 2450')
    case 37:return !!get('开通',selected)&&!all('dialog').length
   }
  }

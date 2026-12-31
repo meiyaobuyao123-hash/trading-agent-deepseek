@@ -56,6 +56,8 @@ impl Router {
         thread::spawn(move || {
             let mut starts = std::collections::VecDeque::new();
             let mut last = Value::Null;
+            let mut due = std::time::Instant::now();
+            let inflight = Arc::new(std::sync::atomic::AtomicBool::new(false));
             while !state.stopping.load(std::sync::atomic::Ordering::SeqCst) {
                 if let Ok(worker) = self.get() {
                     let ticket = crate::license::current();
@@ -64,6 +66,17 @@ impl Router {
                             if worker.ticket(&ticket).is_ok() {
                                 last = ticket;
                             }
+                        }
+                        if due.elapsed() >= Duration::from_secs(2)
+                            && !inflight.swap(true, std::sync::atomic::Ordering::AcqRel)
+                        {
+                            let scope = state.clone();
+                            let flag = inflight.clone();
+                            thread::spawn(move || {
+                                let _ = worker.program_step(&scope);
+                                flag.store(false, std::sync::atomic::Ordering::Release);
+                            });
+                            due = std::time::Instant::now();
                         }
                         thread::sleep(Duration::from_millis(500));
                         continue;
@@ -246,6 +259,28 @@ impl Execution {
         v.get("data")
             .cloned()
             .ok_or_else(|| v["error"].as_str().unwrap_or("未完成操作").to_owned())
+    }
+    // No renderer route. Only this native supervisor can request a scheduled decision.
+    fn program_step(&self, state: &crate::DesktopState) -> Result<(), String> {
+        let offered = self.ask("programNext", Value::Null)?;
+        if offered.is_null() || state.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(());
+        }
+        let input = json!({"op":"programTick","tick":offered["tick"]});
+        let (seq, rx) = state.public_market.lock().unwrap().as_mut()
+            .ok_or("策略服务启动中")?.decision(&input)?;
+        let reply = rx.recv_timeout(Duration::from_secs(3)).map_err(|_| {
+            if let Some(m) = state.public_market.lock().unwrap().as_ref() {
+                m.forget(seq)
+            }
+            "策略决策已过期".to_owned()
+        })?;
+        if let Some(intent) = reply.get("result") {
+            if !state.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+                self.ask("programSend", json!({"ref":offered["ref"],"move":intent}))?;
+            }
+        }
+        Ok(())
     }
     fn ticket(&self, t: &Value) -> Result<Value, String> {
         self.ask("ticket", t.clone())

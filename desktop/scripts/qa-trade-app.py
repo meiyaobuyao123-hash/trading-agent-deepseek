@@ -77,6 +77,9 @@ with contextlib.ExitStack() as clean:
   mock={'api':mock['owner'][2:],'secret':'0'*48}
  assert set(mock)==({'api','secret','passphrase'} if okx else {'api','secret'}) and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in mock.values())
  if hl:mock['api']='0x'+mock['api']
+ if '--programs' in sys.argv:
+  # Incremental test copy: same esbuild settings as scripts/build.mjs, no test defines.
+  run(['node_modules/.bin/esbuild','integrations/public-broker.ts','--bundle','--format=esm','--platform=node','--target=node24','--outfile='+str(pin/'public-broker.mjs')],core)
  broker=pin/'trade-broker.mjs'
  assert b'127.0.0.1' not in broker.read_bytes()
  run(['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--platform=node','--target=node24',
@@ -132,7 +135,7 @@ with contextlib.ExitStack() as clean:
  clean.callback(run,['/bin/bash','scripts/experience.sh','stop',q],site)
  lic=data/'license';lic.mkdir(mode=0o700)
  env={'PATH':'/usr/bin:/bin','MA_ISOLATED_TRIAL':str(data),'LANG':'en_US.UTF-8'}
- payload=dict(op='activate',version='0.15.0',code=json.loads((q/'trial.json').read_bytes())['forever'])
+ payload=dict(op='activate',version='0.15.1',code=json.loads((q/'trial.json').read_bytes())['forever'])
  r=sp.run([helper,lic],input=json.dumps(payload).encode(),env=env,capture_output=True,timeout=15)
  assert r.returncode==0 and json.loads(r.stdout)['state']=='ACTIVE','isolated licence'
  log('PASS test licence, separate executable, synthetic venue',data.name)
@@ -177,7 +180,7 @@ with contextlib.ExitStack() as clean:
   proof=rt/'mock-draft'
   if proof.is_file():proof.rename(data/f'prev-{n}')
   step(10);time.sleep(.45);step(n);step(11)
-  before=len(platform()['events']);step(12)
+  before=len(platform()['events']);step(43 if n==27 else 12)
   return before
  def protected(offset):
   if local:
@@ -198,6 +201,27 @@ with contextlib.ExitStack() as clean:
  for n in range(1,10):step(n)
  assert read(data/'gate-helper')=='saved'
  assert platform()['positions']['ETHUSDT']==0
+ if '--programs' in sys.argv:
+  assert not spot
+  for n in range(23,29):
+   if '--from' in sys.argv and n<int(sys.argv[sys.argv.index('--from')+1]):continue
+   if n==27:
+    off=draft(21);protected(off)
+   off=draft(n)
+   if n==24:
+    time.sleep(4.3)
+    platform('quote',px=2480)
+   if n!=27:protected(off)
+   step(13);step(44 if n==27 else 15)
+   step(38);step(39);step(40);step(41)
+   wait(flat,'closed positions');step(42)
+   assert not platform()['protected']
+   platform('quote',px=2500)
+   log('PASS program',venue,n,'confirmed run protected pause resume stop exit')
+  step(1);step(35);step(36);step(37)
+  wait(lambda:read(data/'gate-helper')=='forgotten','key removal')
+  quit()
+  sys.exit(0)
  draft(20);step(13);step(14);step(33)
  assert platform()['open']==0
  off=draft(21);protected(off)

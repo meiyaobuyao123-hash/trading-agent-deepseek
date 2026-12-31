@@ -273,7 +273,7 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
                                 thread::sleep(Duration::from_millis(320));
                                 let Ok(n)=fs::read_to_string(root.join("gate-step")).unwrap_or_default().parse::<u32>() else{continue};
                                 if n==90{handle.exit(0);break}
-                                if !(1..=37).contains(&n){continue}
+                                if !(1..=48).contains(&n){continue}
                                 let label=if (20..30).contains(&n){"agent"}else{"shell"};
                                 if let Some(page)=handle.get_webview(label){
                                     let _=page.eval(format!("{}({n})",driver));
