@@ -16,7 +16,8 @@ globalThis.fetch=async(input,init={})=>{
  const start=text.includes('模拟验收')&&!text.includes('tool_result')&&req.tools?.some(t=>t.name==='draft_order')
  writeFileSync('../runtime/mock-draft',start?'start':(text.includes('模拟验收')?'no-tool':'no-input'))
  const limit=text.includes('挂限价')
- const p={source:'hyperliquid',symbol:'ETH',market:'perp',kind:'single',action:'open_long',amount:35,leverage:1,stopLossPrice:2400,
+ const spot=/*QA_SPOT*/false
+ const p={source:'hyperliquid',symbol:'ETH',market:spot?'spot':'perp',kind:'single',action:spot?'buy':'open_long',amount:35,leverage:1,stopLossPrice:2400,
    orderType:limit?'limit':'market',...(limit?{limitPrice:2450}:{takeProfitPrice:2600})}
  if(text.includes('tool_result')){
   writeFileSync('../runtime/mock-draft',text.includes('draftId')?'draft':'failed')

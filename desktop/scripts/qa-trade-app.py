@@ -1,6 +1,8 @@
 """Native, signed .licensetest harness and isolated platform servers. No production switch."""
 import contextlib, json, os, plistlib, re, select, shutil, socket, subprocess as sp, sys, tempfile, time, uuid
 from pathlib import Path
+from decimal import Decimal
+spot='--spot' in sys.argv
 if not __debug__:sys.exit(64)
 os.umask(0o077)
 desktop=Path(__file__).resolve().parents[1]
@@ -34,14 +36,27 @@ with contextlib.ExitStack() as clean:
   p.stdin.write(json.dumps(dict(op=op,**kw)).encode()+b'\n')
   return receive(p)
  s,port=serve('binance-demo.mjs')
- def platform(op='status',**kw):return rpc(s,op,**kw)
+ def platform(op='status',**kw):
+  state=rpc(s,op,**kw)
+  if spot and 'spot' in state:
+   v=state['spot']
+   state.update(positions={'ETHUSDT':Decimal(v['coin'])-Decimal('2.5')},open=v['active']-int(v['locked']!='0'),protected=v['protections'],trades=v['count'])
+  return state
+ def flat():
+  state=platform()
+  qty=state['positions']['ETHUSDT']
+  if not spot:return qty==0
+  v=state['spot']
+  return 0<=qty<Decimal('0.00002') and v['locked']=='0' and v['active']==0
  data=Path(tempfile.mkdtemp(prefix='run-',dir=q))
  trial=Path(tempfile.mkdtemp(prefix='bundle-',dir=q))
  bundle=trial/'MoneyAgent.app'
  run(['/bin/cp','-cR',src,bundle])
  app=bundle/'Contents'
- shutil.copy2(desktop/'scripts/trade-drive-qa.js',app/'Resources/qa-driver.js')
- shutil.copy2(desktop/'scripts/trade-chat-qa.mjs',app/'Resources/qa-chat.mjs')
+ for source,name in [('trade-drive-qa.js','qa-driver.js'),('trade-chat-qa.mjs','qa-chat.mjs')]:
+  js=(desktop/'scripts'/source).read_text()
+  assert js.count('/*QA_SPOT*/false')==1
+  (app/'Resources'/name).write_text(js.replace('/*QA_SPOT*/false',json.dumps(spot)))
  binary=app/'MacOS/deepseek-harness-desktop'
  if sys.argv[3:]==['--incremental']:
   shutil.copy2(src.parents[2]/'deepseek-harness-desktop',binary)
@@ -159,7 +174,7 @@ with contextlib.ExitStack() as clean:
   wait(lambda:len(platform()['protected'])==1,'platform protection',5)
   ev=platform()['events'][offset:]
   a=next(x['when'] for x in ev if x['method']=='POST' and x['path'].endswith('/order') and not x['reduce'])
-  b=next(x['when'] for x in ev if x['method']=='POST' and x['path'].endswith('/algoOrder'))
+  b=next(x['when'] for x in ev if x['method']=='POST' and x['path'].endswith('/orderList/oco' if spot else '/algoOrder'))
   assert 0<=b-a<=5000
   log('PASS elapsed ms to venue stop',b-a)
  start()
@@ -170,17 +185,17 @@ with contextlib.ExitStack() as clean:
  assert platform()['open']==0
  off=draft(21);protected(off);step(13);step(15)
  assert read(rt/'panel-level')=='1'
- step(16);wait(lambda:any(x['path'].endswith('algoOrder') and x['method']=='DELETE' for x in platform()['events'][off:]),'replace')
+ step(16);wait(lambda:any(x['path'].endswith('/orderList' if spot else '/algoOrder') and x['method']=='DELETE' for x in platform()['events'][off:]),'replace')
  wait(lambda:len(platform()['protected'])==1,'new protection')
  time.sleep(.6);platform('trigger')
- wait(lambda:platform()['positions']['ETHUSDT']==0,'flat')
+ wait(flat,'flat')
  step(17);step(18)
  off=draft(22);protected(off)
  count=platform()['trades']
  quit();start();step(13);step(15)
  assert read(data/'gate-helper')=='load' and platform()['trades']==count
  step(31);step(32);step(19);step(34)
- assert platform()['positions']['ETHUSDT']==0 and not platform()['protected']
+ assert flat() and not platform()['protected']
  step(1);step(35);step(36);step(37)
  wait(lambda:read(data/'gate-helper')=='forgotten','key removal')
  log('PASS terminal state, no duplicate, credential removed')
