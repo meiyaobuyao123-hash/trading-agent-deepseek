@@ -88,7 +88,7 @@ impl Router {
         });
     }
 }
-const DEMO_PLATFORMS: &[&str] = &["binance", "okx"];
+const DEMO_PLATFORMS: &[&str] = &["binance", "okx", "hyperliquid"];
 fn valid_summary(v: &Value, ready: &[&str]) -> bool {
     let Some(rows) = v.as_array() else {
         return false;

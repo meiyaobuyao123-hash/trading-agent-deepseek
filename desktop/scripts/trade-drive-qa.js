@@ -1,8 +1,9 @@
 ((action)=>{
  const venue=/*QA_VENUE*/"binance"
- const name=venue==='binance'?'币安':'OKX'
+ const name=venue==='binance'?'币安':venue==='hyperliquid'?'Hyperliquid':'OKX'
  const selected='#pref-交易 main[data-trade-platform="'+venue+'"]'
  const spot=/*QA_SPOT*/false
+ const local=spot&&venue==='hyperliquid'
  const all=(q)=>Array.from(document.querySelectorAll(q)).filter(e=>e.getClientRects().length)
  const get=(s,scope='')=>all(scope+' button').find(x=>!x.disabled&&[x.textContent.trim(),x.getAttribute('aria-label')].includes(s))
  const click=(s,scope)=>{const el=get(s,scope);if(el){el.click();return true}return false}
@@ -26,7 +27,7 @@
     report(all('[role=option],[role=menuitem]').length?60:document.body.innerText.match(/deepseek.v4.pro/i)?61:document.body.innerText.includes('添加模型')?62:46);return
    }
    const e=all('[contenteditable=true], textarea')[0];if(!e){report(47);return}
-   const text='模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
+   const text='模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
    e.focus()
    if(e.nodeName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,text);e.dispatchEvent(new Event('input',{bubbles:true}))}
    else{document.execCommand('selectAll',false);document.execCommand('insertText',false,text)}
@@ -71,10 +72,11 @@
    case 9:return !!get('管理',selected)
    case 10:return go('agent')
    case 11:return click('核对平台模拟单')
-   case 12:return (!spot||msg.includes('现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认在'+name+'模拟下单')
+   case 12:return (!spot||msg.includes(local?'本机监控':'现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认在'+name+'模拟下单')
    case 13:return go('strategies')
    case 14:return active&&has('等待成交')&&native('撤单')
-   case 15:return active&&has('手续费')&&has('已成交')&&has('止损')
+   case 30:return local&&active&&active.textContent.includes('止损 2420')&&has('本机监控')
+   case 15:return active&&(!local||active.textContent.includes('本机监控'))&&has('手续费')&&has('已成交')&&has('止损')
    case 16:return native('改止损','2420')
    case 17:return go('events')
    case 18:return has('订单记录')&&has('手续费')&&has('已结束')&&has('2419.9')&&(!spot||has('未卖出的零头'))

@@ -4,7 +4,9 @@ from pathlib import Path
 from decimal import Decimal
 spot='--spot' in sys.argv
 okx='--okx' in sys.argv
-venue='okx' if okx else 'binance'
+hl='--hyperliquid' in sys.argv
+local=hl and spot
+venue='hyperliquid' if hl else 'okx' if okx else 'binance'
 if not __debug__:sys.exit(64)
 os.umask(0o077)
 desktop=Path(__file__).resolve().parents[1]
@@ -70,7 +72,11 @@ with contextlib.ExitStack() as clean:
  assert b'00000000-0000-1000-8000-0123456789AB' in helper.read_bytes() and b'SIMULATE_WALL_MS' in helper.read_bytes()
  assert not any(b in run(['/usr/bin/nm','-u',helper]) for b in (b'SecItem',b'IORegistryEntryCreateCFProperty'))
  mock=platform('fixture')
+ if hl:
+  assert re.fullmatch(r'0x[0-9a-f]{40}',mock['owner'])
+  mock={'api':mock['owner'][2:],'secret':'0'*48}
  assert set(mock)==({'api','secret','passphrase'} if okx else {'api','secret'}) and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in mock.values())
+ if hl:mock['api']='0x'+mock['api']
  broker=pin/'trade-broker.mjs'
  assert b'127.0.0.1' not in broker.read_bytes()
  run(['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--platform=node','--target=node24',
@@ -174,10 +180,18 @@ with contextlib.ExitStack() as clean:
   before=len(platform()['events']);step(12)
   return before
  def protected(offset):
+  if local:
+   step(13);step(15)
+   state=platform()
+   assert state['positions']['ETHUSDT']>0 and not state['protected']
+   elapsed=int(time.time()*1000)-next(e['when'] for e in state['events'][offset:] if e['type']=='limit')
+   assert 0<=elapsed<=5000,elapsed
+   log('PASS elapsed ms to local protection observed in app',elapsed)
+   return
   wait(lambda:len(platform()['protected'])==1,'platform protection',5)
   ev=platform()['events'][offset:]
-  a=next(x['when'] for x in ev if x['method']=='POST' and x['path'].endswith('/order') and not x['reduce'])
-  b=next(x['when'] for x in ev if x['method']=='POST' and x['path'].endswith('/order-algo' if okx else '/orderList/oco' if spot else '/algoOrder'))
+  a=next(x['when'] for x in ev if (x['type']=='limit' if hl else x['method']=='POST' and x['path'].endswith('/order')) and not x['reduce'])
+  b=next(x['when'] for x in ev if x.get('type')=='trigger' or not hl and x['method']=='POST' and x['path'].endswith('/order-algo' if okx else '/orderList/oco' if spot else '/algoOrder'))
   assert 0<=b-a<=5000
   log('PASS elapsed ms to venue stop',b-a)
  start()
@@ -186,12 +200,18 @@ with contextlib.ExitStack() as clean:
  assert platform()['positions']['ETHUSDT']==0
  draft(20);step(13);step(14);step(33)
  assert platform()['open']==0
- off=draft(21);protected(off);step(13);step(15)
+ off=draft(21);protected(off)
+ if not local:step(13);step(15)
  assert read(rt/'panel-level')=='1'
- step(16);wait(lambda:any((x['path'].endswith('/cancel-algos') and x['method']=='POST' if okx else x['path'].endswith('/orderList' if spot else '/algoOrder') and x['method']=='DELETE') for x in platform()['events'][off:]),'replace')
- wait(lambda:len(platform()['protected'])==1,'new protection')
- time.sleep(.6);platform('trigger')
+ step(16)
+ if local:
+  step(30);platform('price',px=2419.9)
+ else:
+  wait(lambda:any((x['type']=='cancelByCloid' if hl else x['path'].endswith('/cancel-algos') and x['method']=='POST' if okx else x['path'].endswith('/orderList' if spot else '/algoOrder') and x['method']=='DELETE') for x in platform()['events'][off:]),'replace')
+  wait(lambda:len(platform()['protected'])==1,'new protection')
+  time.sleep(.6);platform('trigger')
  wait(flat,'flat')
+ if local:platform('price',px=2500)
  step(17);step(18)
  off=draft(22);protected(off)
  count=platform()['trades']
