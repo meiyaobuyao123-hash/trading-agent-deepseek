@@ -54,7 +54,7 @@ pub fn current()->Value{
 }
 pub fn invoke(app:&AppHandle,op:&str,code:Option<String>)->Result<Value,String>{
  let _lock=CHECK.lock().map_err(|_|"授权核对被中断")?;
- if !app.config().identifier.ends_with(".licensetest"){return Err("此构建仅限独立测试标识".into())}
+ if app.config().identifier!=env!("MONEYAGENT_BUNDLE"){return Err("此构建仅限独立测试标识".into())}
  let folder=crate::data_path(app).join("license");
  crate::private_directory(&folder).map_err(|_|"无法打开授权目录")?;
  let helper=app.path().resource_dir().map_err(|_|"资源目录不可用")?.join("runtime/license-helper");

@@ -134,7 +134,9 @@ def main():
     parser.add_argument('--app-only',action='store_true',help='执行正式产物校验，不生成磁盘映像')
     parser.add_argument('--negative-method',action='store_true',help='在临时副本去掉 refresh，必须失败')
     parser.add_argument('--license-qa',action='store_true',help='仅供独立模拟测试，不能安装或分发')
+    parser.add_argument('--personal',action='store_true',help='本机个人体验，沿用正式数据标识')
     arguments = parser.parse_args()
+    if arguments.personal and arguments.license_qa:sys.exit('不可混用体验与测试构建')
     if arguments.license_qa:
         q=Path(os.environ.get("MA_TEST_ROOT",""))
         if not re.fullmatch(r"/private/tmp/ma12\.[A-Za-z0-9]{6}",str(q)) or q.resolve()!=q or not (q/'.moneyagent-local-v2').is_file() or q.stat().st_mode&0o077:
@@ -180,24 +182,38 @@ def main():
         node = prepare(env)
     shutil.copy2(ROOT/'assets/MoneyAgent.icns', BUILD/'icons/icon.icns')
     shutil.copy2(ROOT/'assets/icon_32x32.png', BUILD/'icons/32x32.png')
-    importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached)
+    importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached,personal=arguments.personal)
     parity(resources)
-    subprocess.run(['python3','-B',ROOT/'scripts/prepare-license.py',*(['--qa'] if arguments.license_qa else [])],check=True)
+    subprocess.run(['python3','-B',ROOT/'scripts/prepare-license.py',*(['--personal'] if arguments.personal else []),*(['--qa'] if arguments.license_qa else [])],check=True)
     if arguments.prepare_only:
         return
-    run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'build', '--target', 'aarch64-apple-darwin', '--bundles', 'app', '--no-sign', '--no-binary-patching', '--ci', *(['--features','license-qa'] if arguments.license_qa else []), '--', '--locked'], env)
+    override=[]
+    if arguments.personal:
+        ident=json.loads((ROOT/'src-tauri/tauri.conf.json').read_text())['identifier']
+        assert ident.endswith('.licensetest')
+        override=['--config',json.dumps({'identifier':ident.removesuffix('.licensetest')})]
+        env['MA_PERSONAL_BUILD']='1'
+    run([node, ROOT / 'node_modules/@tauri-apps/cli/tauri.js', 'build', *override, '--target', 'aarch64-apple-darwin', '--bundles', 'app', '--no-sign', '--no-binary-patching', '--ci', *(['--features','license-qa'] if arguments.license_qa else []), '--', '--locked'], env)
     config = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_text())
     app_name = config['productName']
     app = ROOT / 'target/aarch64-apple-darwin/release/bundle/macos' / (app_name + '.app')
-    importlib.import_module('check-brand').verify()
+    importlib.import_module('check-brand').verify(arguments.personal)
     parity(app/'Contents/Resources/runtime')
     binary=(app/'Contents/MacOS/deepseek-harness-desktop').read_bytes()
     if any(flag in binary for flag in (b'--m1-test-data',b'--m1-test-broker',b'DSH_TEST_PIPE')):
         raise SystemExit('发行包含测试入口')
     if (b'MA_ISOLATED_TRIAL' in binary) != arguments.license_qa:raise SystemExit('测试版与发行版区分失败')
+    if not arguments.license_qa:
+        runtime=app/'Contents/Resources/runtime'
+        for artifact in [binary,*(p.read_bytes() for p in (runtime/'trading/pinned').glob('*.mjs'))]:
+            if any(b in artifact for b in (b'qa-feed.mjs', b'feed-count', b'isolated feed', b'__testDataFeed', b'MA_ISOLATED_TRIAL',b'public-fixture.mjs')):
+                raise SystemExit('个人安装包含模拟行情代码')
+        if any(p.name in {'qa-feed.mjs','public-fixture.mjs','ths-fixture.mjs'} for p in runtime.rglob('*.mjs')):
+            raise SystemExit('发现测试行情模块')
     if arguments.app_only:
         return
     output = ROOT / 'dist'
+    if arguments.personal:output=output/'personal'
     if arguments.license_qa:output=output/'isolated-qa'
     output.mkdir(parents=True,exist_ok=True)
     dmg = output / (app_name + '_' + config['version'] + '_aarch64.dmg')

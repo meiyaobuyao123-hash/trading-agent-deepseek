@@ -50,8 +50,15 @@ struct Storage {
   #endif
  }
  func query(_ account:String)->Object{
-  [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:testService,
+  // Locally signed personal builds keep only their device lease in the
+  // local login keychain. No fallback on failure, no iCloud synchronisation.
+  #if PERSONAL
+  return [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:testService,
+          kSecAttrAccount as String:device+"."+account,kSecAttrSynchronizable as String:false]
+  #else
+  return [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:testService,
    kSecAttrAccount as String:device+"."+account,kSecAttrSynchronizable as String:false,kSecUseDataProtectionKeychain as String:true]
+  #endif
  }
  func put(_ account:String,_ value:Data)throws{
   #if FIXTURE

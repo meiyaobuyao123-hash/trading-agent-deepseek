@@ -3,11 +3,13 @@ import Security
 import Foundation
 let sample = Data(UUID().uuidString.utf8)
 let service = "MoneyAgent.licensetest.probe." + UUID().uuidString
-let selector: [String:Any] = [
+var selector: [String:Any] = [
  kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service,
- kSecAttrAccount as String:UUID().uuidString,kSecAttrSynchronizable as String:false,
- kSecUseDataProtectionKeychain as String:true
+ kSecAttrAccount as String:UUID().uuidString,kSecAttrSynchronizable as String:false
 ]
+#if !PERSONAL
+selector[kSecUseDataProtectionKeychain as String]=true
+#endif
 func check() -> OSStatus {
  var create=selector
  create[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly

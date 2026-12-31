@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-def stage(root,env,node,cached):
+def stage(root,env,node,cached,personal=False):
     trading=root/'.build/resources/trading'
     out=trading/'pinned'
     out.mkdir(exist_ok=True)
@@ -24,10 +24,12 @@ def stage(root,env,node,cached):
         repo=root/'trading-runtime/node_modules/@trading-agent/trading-core'
     shutil.copy2(root/'trading-runtime/package.json',trading/'package.json')
     for file in ['broker.mjs','provider-helper','NOTICE.txt','data-broker.mjs','catalog-worker.mjs','public-broker.mjs','ui.js','style.css']:
-        shutil.copy2(repo/'dist'/file,out/file)
+        src='data-personal.mjs' if file=='data-broker.mjs' and personal else file
+        shutil.copy2(repo/'dist'/src,out/file)
     shutil.copy2(repo/'packages/core/src/entrances.json',out/'entrances.json')
     (out/'revision').write_text(target)
     cache=root/'.build/pins'/target
+    if personal: cache=cache/'personal'
     cache.mkdir(parents=True,exist_ok=True)
     for file in out.iterdir():
         if not file.is_file() or file.is_symlink():raise ValueError('缓存中有异常文件')

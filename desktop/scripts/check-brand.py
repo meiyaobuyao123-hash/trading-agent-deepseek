@@ -81,7 +81,7 @@ def market_inventory(path):
     print('0.2.3 Harness identical 43467, updated entry + preset, added trading-tools')
     return previous
 
-def verify():
+def verify(personal=False):
     verify_exchange_helper()
     old = inventory(ref)
     new = market_inventory(bundle)
@@ -116,8 +116,8 @@ def verify():
     assert [s for s in host.splitlines() if not s.startswith('//')]==['export function apply() {}']
     assert 'scripts' not in json.loads((bundle/'trading/brand/package.json').read_bytes())
     info=plistlib.loads((RELEASE/'Contents/Info.plist').read_bytes())
-    assert info['CFBundleIdentifier']==TEST_ID.removesuffix('.test')+'.licensetest'
-    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.13.0'
+    assert info['CFBundleIdentifier']==TEST_ID.removesuffix('.test')+('' if personal else '.licensetest')
+    assert info['CFBundleName']=='MoneyAgent' and info['CFBundleShortVersionString']=='0.14.0'
     assert info['LSApplicationCategoryType']=='public.app-category.finance'
     assert digest(RELEASE/'Contents/Resources/icon.icns')==digest(DESKTOP/'.build/icons/icon.icns')==digest(DESKTOP/'assets/MoneyAgent.icns')
     license_file=bundle/'node_modules/@deepseek-ai/dsh/LICENSE'
@@ -126,4 +126,4 @@ def verify():
 
 
 if __name__=='__main__':
-    verify()
+    verify(personal='--personal' in __import__('sys').argv)
