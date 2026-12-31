@@ -66,6 +66,9 @@ def market_inventory(path):
     assert current.keys()==expected.keys(),(sorted(current.keys()-expected.keys())[:3],sorted(expected.keys()-current.keys())[:3])
     for k,v in expected.items():
         assert current[k]==v or (v[0]=='link' and (path/k).is_file() and digest(path/k)==digest(locked/k)),k
+    registry='trading/source-registry.mjs'
+    assert current[registry]==('file',digest(path.parent/'trading/pinned/source-registry.mjs'))
+    current.pop(registry)
     own={k for k in current if not k.startswith('node_modules/')}
     assert own=={k for k in new if not k.startswith('node_modules/')}
     for k in own:
@@ -77,7 +80,7 @@ def market_inventory(path):
     marker=b'- id: agent-preset-registry'
     assert (path/patch).read_bytes()==(base/patch).read_bytes().replace(marker,b"- id: session-search-sqlite\n  config:\n    indexPath: ':memory:'\n    warmup: true\n"+marker)
     assert json.loads((path/'node_modules/@deepseek-ai/dsh/package.json').read_bytes())['version']=='0.4.0-rc.1'
-    print('0.11.0 verified staged files',len(current),'only trading-tools and brand/client differ from 0.10.0')
+    print('0.14.0 verified registry + staged files',len(current),'only trading-tools and brand/client differ from 0.10.0')
     print('0.2.3 Harness identical 43467, updated entry + preset, added trading-tools')
     return previous
 
