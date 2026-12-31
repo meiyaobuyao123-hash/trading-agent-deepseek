@@ -217,8 +217,8 @@ impl Channel {
                     let Ok(v)=serde_json::from_str::<Value>(&msg) else {continue};
                     let Some(id)=v["id"].as_str() else {continue};
                     if !v.as_object().is_some_and(|o|o.len()==2)||id.len()!=36||!id.bytes().all(|c|c==b'-'||c.is_ascii_hexdigit()){continue}
-                    if !matches!(v["section"].as_str(),Some("all"|"balances"|"positions"|"orders")){continue}
-                    let value=broker.holdings(&json!({"op":"summary","section":v["section"]})).unwrap_or_else(|_|json!({"state":"摘要暂不可用"}));
+                    if !matches!(v["section"].as_str(),Some("all"|"balances"|"positions"|"orders"|"availability")){continue}
+                    let value=broker.holdings(&json!({"op":if v["section"]=="availability"{"availability"}else{"summary"},"section":v["section"]})).unwrap_or_else(|_|json!({"state":"摘要暂不可用"}));
                     if writeln!(&mut answer,"{}",json!({"id":id,"value":value})).is_err(){break}
                 }
             });

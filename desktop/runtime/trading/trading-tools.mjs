@@ -1,3 +1,6 @@
+import {groups,toolsFor,namesFor,baseTools} from './source-registry.mjs';
+import {createUserMessage} from '@deepseek-ai/dsh-llm';
+const subscribers=new Set();
 import {scopeOf,scopeChainOf} from '@deepseek-ai/dsh-scope';
 import {defineTool} from '@deepseek-ai/dsh-tools';
 import {randomUUID} from 'node:crypto';
@@ -23,6 +26,7 @@ function connect(){
     if(!line)return;
     try{
       const {event,id,result,error}=JSON.parse(line);
+      if(event==='source-state'){for(const fn of subscribers)fn(result,outFd===3);return}
       if(event==='broker-down')return fail();
       pending.get(id)?.(error?{error}:result);
     }catch{fail()}
@@ -218,16 +222,95 @@ async function evidence(agent){
   }
   return {session:session.id,lines};
 }
-export function apply(ctx){
+export async function apply(ctx){
   // 预设是会话的父作用域，白名单必须在会话上生效，否则会连预设工具也一起挡掉。
   const preset=scopeOf(ctx);
   if(!preset)throw Error('缺少 trading 预设作用域');
-  const allow=['account_overview','ask_user_question','cn_candles','cn_dragon_tiger','cn_fundamentals','cn_limit_up','cn_news','cn_quote','cn_screen','cn_search','draft_alert','draft_dca','draft_discard','draft_grid','draft_order','draft_recurring','draft_rule','draft_update','ht_cohort_history','ht_cohort_now','ht_coin_positions','ht_wallet','journal_add','journal_close','journal_list','market_candles','market_funding_history','market_options','market_orderbook','market_overview','market_positioning','market_rank','market_search','market_session','sec_candles','sec_market','sec_quote','sec_search','strategy_change','strategy_pause','strategy_status','strategy_stop','web_fetch','web_search'];
+  const agents=new Map(), groupWords={ths:'A 股',ht:'大户动向',futu:'港美股',account:'账户概况'};
+  const statuses=Object.create(null);
+  const connected=()=>groups.filter(k=>statuses[k]?.connected===true);
+  function sync(){
+    const keys=connected();
+    const allow=baseTools.concat(keys.flatMap(k=>toolsFor[k]));
+    for(const [agent,x] of agents){
+      if(x.key===keys.join())continue;
+      const old=x.off;
+      x.off=agent.ctx.tools.restrict({allow:[...allow]});
+      old?.();
+      x.key=keys.join();
+    }
+  }
+  function update(data,account=false){
+    for(const k of groups){
+      if((k==='account')!==account)continue;
+      const v=data?.[k];
+      if(typeof v?.connected!=='boolean')continue;
+      // Do not pass arbitrary broker metadata or upstream messages to the model.
+      statuses[k]={connected:v.connected,checked:typeof v.checked==='number'?v.checked:null,
+        reason:/^[\u4e00-\u9fa5，。]{1,32}$/u.test(v.reason)?v.reason:v.connected?'已连接':'未连接'};
+    }
+    sync();
+  }
+  let refresh;
+  function read(){
+    if(refresh)return refresh;
+    const signal=AbortSignal.timeout(1800);
+    const seq=changeIndex;
+    return refresh=Promise.all([dataQuery('source_status',{},signal),query('source_account',{},signal)]).then(([data,a])=>{
+      if(seq===changeIndex)update(data);
+      update({account:a},true);
+      return data?.error&&a?.error?{error:'数据源服务暂时不可用'}:{status:{...statuses}};
+    }).finally(()=>{refresh=null});
+  }
+  let changeIndex=0;
+  const receive=(data,account)=>{
+    const prior=connected();
+    changeIndex++;update(data,account);
+    for(const source of groups)if(prior.includes(source)!==connected().includes(source))
+      void query('source_card_status',{source,connected:statuses[source].connected},AbortSignal.timeout(1000));
+  };
+  ctx.effect(()=>{
+    subscribers.add(receive);
+    return ()=>{subscribers.delete(receive);agents.clear()};
+  },'moneyagent.source-state');
+  // ToolStep.capture precedes agent/pre-step. Seed before first prompt and
+  // consume subsequent Broker pushes even while a conversation is idle.
+  await read();
   ctx.on('agent/created',({agent})=>{
-    if(!scopeChainOf(agent).includes(preset))return;
-    // 销毁时由会话自身的 effect 清理。
-    agent.ctx.tools.restrict({allow});
+    if(!scopeChainOf(agent).includes(preset)||agents.has(agent))return;
+    agents.set(agent,{});
+    sync();
+    agent.ctx.effect(()=>()=>agents.delete(agent),'moneyagent.source-list');
   },{global:true});
+  ctx.on('agent/pre-step',async(ev,next)=>{
+    const step=await next(), agent=ev.agent;
+    if(step.kind==='reject'||!agents.has(agent))return step;
+    const result=await read();
+    if(result.error)return step;
+    const state=await query('source_session',{session:agent.session.id,connected:connected()},AbortSignal.timeout(1500));
+    const lines=state?.changes?.filter(x=>groups.includes(x.source)&&typeof x.connected==='boolean').map(x=>
+      namesFor[x.source]+(x.connected?'已连接，可以使用':'已断开，不再提供')+groupWords[x.source]+'工具。');
+    if(!lines?.length)return step;
+    const text='数据源变化：'+lines.join('');
+    const message=createUserMessage({content:[{type:'text',text:'<system-reminder>\n'+text+'\n</system-reminder>'}],
+      source:{kind:'ma-sources',form:'snapshot',sections:[{name:'ma-sources',text}]}});
+    return {...step,messages:step.messages.concat(message)};
+  },{prepend:true});
+  const sourcesTool=defineTool({
+    name:'data_sources',host:'independent',description:"查看有哪些数据源可用，或请求用户连接一个数据源。用户的问题需要 A 股（ths 同花顺）、港股美股（futu 富途）、大户持仓（ht HyperTracker）或账户资产（account），而你没有对应工具时，用 request，右侧会出现连接入口。不要向用户索取 Key，也不要让用户把 Key 发到对话里。返回 connected 后再回答；用户没有连接时，如实说查不到，不用网页价格代替。",
+    parameters:{action:pick('查看或连接',['status','request'],must),source:pick('来源',[...groups])},
+    output:{schema:{type:'object',additionalProperties:true,properties:{}},render:(_,v)=>[{type:'text',text:JSON.stringify(v)}]},
+    isConcurrencySafe:()=>false,
+    execute:async({action,source},exec)=>{
+      const result=await read();
+      if(result.error||action==='status')return result;
+      if(!groups.includes(source))return {error:'请选择数据源'};
+      if(statuses[source]?.connected)return {status:'connected',source};
+      const r=await query('data_sources',{session:exec.agent.session.id,source},exec.signal);
+      return r?.error?{error:'连接卡暂时不可用'}:{source,status:'pending',card:r?.shown?'已在右侧打开':'请前往连接页'};
+    }
+  });
+  ctx.effect(()=>ctx.tools.register(sourcesTool),'moneyagent.data_sources');
   for(const [tools,tail] of [[drafts,draftTail],[strategies,strategiesTail],[chain,chainTail],[sec,secTail],[journal,journalTail],[account,""]])for(const [name,desc,parameters] of tools){
     const tool=defineTool({
       name,host:'independent',description:desc+tail,parameters,timeoutMs:111000,

@@ -321,6 +321,7 @@ pub fn valid_decision(input:&Value)->bool{
     let Some(obj)=input.as_object() else{return false};
     match input["op"].as_str(){
         Some("list"|"publicStatus"|"events"|"seen"|"paper")=>obj.len()==1,
+        Some("dismissCard")=>obj.len()==2&&input["id"].as_u64().is_some(),
         Some("limits")=>obj.len()==3&&input["approved"]==true&&input["value"].as_object().is_some_and(|a|a.len()==5&&a.values().all(|v|v.as_f64().is_some_and(|n|n>0.0&&n<=1e9))),
         Some("resetPaper"|"pauseAll")=>obj.len()==2&&input["approved"]==true,
         Some("flatten"|"toggleHours"|"reprice"|"switch"|"discard"|"confirm"|"notifyNow"|"pause"|"stop"|"resume"|"cancelPending")=>obj.len()==3&&
@@ -337,6 +338,7 @@ pub fn source_action(app:&AppHandle,input:&Value,browser:bool)->Result<Value,Str
     let port=||input["port"].as_u64().is_some_and(|v|(1024..=65535).contains(&v));
     let valid=match op{
         "share"=>!browser&&obj.len()==4&&input["approved"]==true&&input["enabled"].is_boolean()&&input["securities"].is_boolean(),
+        "shareOne"=>!browser&&obj.len()==4&&input["approved"]==true&&input["enabled"].is_boolean()&&input["id"].as_str().is_some_and(|x|x.len()<=36&&x.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-')),
         "privacy"=>!browser&&obj.len()==1,
         "view"|"status"|"htPrompt"|"htRemove"|"equityPrompt"|"equityRemove"|"quotesOff"|"refresh"|"fundOff"|"scan"|"accept"|"cancelScan"|"poll"|"cancelInspect"|"opendOff"=>obj.len()==1,
         "quotesConnect"|"inspect"=>obj.len()==2&&port(),

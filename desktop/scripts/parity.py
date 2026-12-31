@@ -28,7 +28,7 @@ def check(runtime,web=None):
     require((pin/'revision').read_text()==target,'打包的共享层版本不符')
     pins=ROOT/'.build/pins'/target
     if (pins/'personal').is_dir() and (pins/'personal/data-broker.mjs').read_bytes()==(pin/'data-broker.mjs').read_bytes():pins=pins/'personal'
-    for file in ['broker.mjs','provider-helper','NOTICE.txt','data-broker.mjs','entrances.json','ui.js','style.css','catalog-worker.mjs','public-broker.mjs','revision']:
+    for file in ['broker.mjs','source-registry.mjs','provider-helper','NOTICE.txt','data-broker.mjs','entrances.json','ui.js','style.css','catalog-worker.mjs','public-broker.mjs','revision']:
         require((pins/file).read_bytes()==(pin/file).read_bytes(),'打包资源与锁定提交不一致 '+file)
     require((ROOT/'trading-runtime/package.json').read_bytes()==(runtime/'trading/package.json').read_bytes(),'运行资源清单未同步')
     desktop=(ROOT/'frontend/app.js').read_text()
@@ -62,10 +62,13 @@ def check(runtime,web=None):
     require(len(fontset(face))==103 and fontset(face)==fontset(web/'typography'),'两端字库不一致')
     tool_path='harness/trading/trading-tools.mjs'
     tools=(runtime/tool_path).read_text()
-    roster=re.search(r'const allow=\[([^\]]+)\]',tools)
-    require(roster and sorted(re.findall(r"'(\w+)'",roster.group(1)))==methods['tools'],'会话工具白名单与入口不一致')
+    registry=(pin/'source-registry.mjs').read_text()
+    require((runtime/'harness/trading/source-registry.mjs').read_text()==registry,'数据源登记表不同步')
+    roster=re.search(r'var baseTools = (\[.*?\]);',registry,re.S)
+    gated=re.search(r'var toolsFor = (\{.*?\});',registry,re.S)
+    require(roster and gated and len(json.loads(roster[1]))==28 and sorted(json.loads(roster[1])+re.findall(r'"(\w+)"',gated[1]))==methods['tools'],'会话工具白名单与入口不一致')
     require(tools==(ROOT/'runtime/trading/trading-tools.mjs').read_text() and
-            all(marker in tools for marker in ['agent.ctx.tools.restrict({allow})','dayUTC','asOfAgeMinutes','ratePct','名称带 Pct','cnTail','cryptoTail','openInterestUSD']),
+            all(marker in tools for marker in ['agent.ctx.tools.restrict({allow:[...allow]})','dayUTC','asOfAgeMinutes','ratePct','名称带 Pct','cnTail','cryptoTail','openInterestUSD']),
             '两端行情工具、继承策略或单位约定不一致')
     broker=Path('node_modules')/identity/'dist/public-broker.mjs'
     require((pin/'style.css').read_bytes()==(web/'style.css').read_bytes(),'共享层样式未同步')
@@ -79,5 +82,5 @@ def check(runtime,web=None):
     require(re.findall(r'^    - id: preset-(.+)$',patch,re.M)==methods['presets'],'预设不一致')
     require(re.findall(r'^          - id: tool-(.+)$',patch,re.M)==['ask-user','web','market'] and
             'search: true\n              fetch: true' in patch and
-            methods['tools']==["account_overview","ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","draft_alert","draft_dca","draft_discard","draft_grid","draft_order","draft_recurring","draft_rule","draft_update","ht_cohort_history","ht_cohort_now","ht_coin_positions","ht_wallet","journal_add","journal_close","journal_list","market_candles","market_funding_history","market_options","market_orderbook","market_overview","market_positioning","market_rank","market_search","market_session","sec_candles","sec_market","sec_quote","sec_search","strategy_change","strategy_pause","strategy_status","strategy_stop","web_fetch","web_search"],'工具不一致')
+            methods['tools']==["account_overview","ask_user_question","cn_candles","cn_dragon_tiger","cn_fundamentals","cn_limit_up","cn_news","cn_quote","cn_screen","cn_search","data_sources","draft_alert","draft_dca","draft_discard","draft_grid","draft_order","draft_recurring","draft_rule","draft_update","ht_cohort_history","ht_cohort_now","ht_coin_positions","ht_wallet","journal_add","journal_close","journal_list","market_candles","market_funding_history","market_options","market_orderbook","market_overview","market_positioning","market_rank","market_search","market_session","sec_candles","sec_market","sec_quote","sec_search","strategy_change","strategy_pause","strategy_status","strategy_stop","web_fetch","web_search"],'工具不一致')
     require('<title>MoneyAgent</title>' in (web/'index.html').read_text(),'标签名称错误')

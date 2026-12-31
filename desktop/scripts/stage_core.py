@@ -22,6 +22,8 @@ def stage(root,env,node,cached,personal=False):
         subprocess.run([node,repo/'scripts/build.mjs'],cwd=repo,env=env,check=True)
     else:
         repo=root/'trading-runtime/node_modules/@trading-agent/trading-core'
+    shutil.copy2(repo/'dist/source-registry.mjs',out/'source-registry.mjs')
+    shutil.copy2(repo/'dist/source-registry.mjs',trading.parent/'harness/trading/source-registry.mjs')
     shutil.copy2(root/'trading-runtime/package.json',trading/'package.json')
     for file in ['broker.mjs','provider-helper','NOTICE.txt','data-broker.mjs','catalog-worker.mjs','public-broker.mjs','ui.js','style.css']:
         src='data-personal.mjs' if file=='data-broker.mjs' and personal else file
