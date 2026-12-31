@@ -3,6 +3,8 @@ import contextlib, json, os, plistlib, re, select, shutil, socket, subprocess as
 from pathlib import Path
 from decimal import Decimal
 spot='--spot' in sys.argv
+okx='--okx' in sys.argv
+venue='okx' if okx else 'binance'
 if not __debug__:sys.exit(64)
 os.umask(0o077)
 desktop=Path(__file__).resolve().parents[1]
@@ -35,7 +37,7 @@ with contextlib.ExitStack() as clean:
  def rpc(p,op,**kw):
   p.stdin.write(json.dumps(dict(op=op,**kw)).encode()+b'\n')
   return receive(p)
- s,port=serve('binance-demo.mjs')
+ s,port=serve(venue+'-demo.mjs')
  def platform(op='status',**kw):
   state=rpc(s,op,**kw)
   if spot and 'spot' in state:
@@ -55,7 +57,8 @@ with contextlib.ExitStack() as clean:
  app=bundle/'Contents'
  for source,name in [('trade-drive-qa.js','qa-driver.js'),('trade-chat-qa.mjs','qa-chat.mjs')]:
   js=(desktop/'scripts'/source).read_text()
-  assert js.count('/*QA_SPOT*/false')==1
+  assert js.count('/*QA_SPOT*/false')==1 and js.count('/*QA_VENUE*/"binance"')==1
+  js=js.replace('/*QA_VENUE*/"binance"',json.dumps(venue))
   (app/'Resources'/name).write_text(js.replace('/*QA_SPOT*/false',json.dumps(spot)))
  binary=app/'MacOS/deepseek-harness-desktop'
  if sys.argv[3:]==['--incremental']:
@@ -67,7 +70,7 @@ with contextlib.ExitStack() as clean:
  assert b'00000000-0000-1000-8000-0123456789AB' in helper.read_bytes() and b'SIMULATE_WALL_MS' in helper.read_bytes()
  assert not any(b in run(['/usr/bin/nm','-u',helper]) for b in (b'SecItem',b'IORegistryEntryCreateCFProperty'))
  mock=platform('fixture')
- assert set(mock)=={'api','secret'} and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in mock.values())
+ assert set(mock)==({'api','secret','passphrase'} if okx else {'api','secret'}) and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in mock.values())
  broker=pin/'trade-broker.mjs'
  assert b'127.0.0.1' not in broker.read_bytes()
  run(['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--platform=node','--target=node24',
@@ -83,7 +86,7 @@ with contextlib.ExitStack() as clean:
  text=text.replace('    guard alert.runModal()', '''
     DispatchQueue.main.asyncAfter(deadline: .now()+0.25) {
         if let input = field as? NSSecureTextField {
-            input.stringValue=message.contains("Secret") ? "'''+mock['secret']+'''" : "'''+mock['api']+'''"
+            input.stringValue=message.contains("口令") ? "'''+mock.get('passphrase','')+'''" : message.contains("Secret") ? "'''+mock['secret']+'''" : "'''+mock['api']+'''"
         }
         guard alert.window.isVisible else { fail(76) }
         alert.buttons.last?.performClick(nil)
@@ -103,7 +106,7 @@ with contextlib.ExitStack() as clean:
  text=text[:guard]+''.join(f'    guard {line.strip().rstrip(",")} else {{ fail({80+i}) }}\n' for i,line in enumerate(lines))+text[stop:]
  # A test-only cleanup mode can address exactly two synthetic entries for this random service.
  text=text.replace('guard CommandLine.arguments.count == 4', '''if CommandLine.arguments == [CommandLine.arguments[0],"cleanup-'''+qa_id+'''"] {
-     for slot in ["binance.demo","parent-v1"] {
+     for slot in ["'''+venue+'''.demo","parent-v1"] {
        let remove:[String:Any]=[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"'''+ident+'''.trade.qa.'''+qa_id+'''",kSecAttrAccount as String:slot,kSecAttrSynchronizable as String:false,kSecUseAuthenticationUI as String:kSecUseAuthenticationUIFail]
        let r=SecItemDelete(remove as CFDictionary)
        guard r==errSecSuccess||r==errSecItemNotFound else {exit(70)}
@@ -174,7 +177,7 @@ with contextlib.ExitStack() as clean:
   wait(lambda:len(platform()['protected'])==1,'platform protection',5)
   ev=platform()['events'][offset:]
   a=next(x['when'] for x in ev if x['method']=='POST' and x['path'].endswith('/order') and not x['reduce'])
-  b=next(x['when'] for x in ev if x['method']=='POST' and x['path'].endswith('/orderList/oco' if spot else '/algoOrder'))
+  b=next(x['when'] for x in ev if x['method']=='POST' and x['path'].endswith('/order-algo' if okx else '/orderList/oco' if spot else '/algoOrder'))
   assert 0<=b-a<=5000
   log('PASS elapsed ms to venue stop',b-a)
  start()
@@ -185,7 +188,7 @@ with contextlib.ExitStack() as clean:
  assert platform()['open']==0
  off=draft(21);protected(off);step(13);step(15)
  assert read(rt/'panel-level')=='1'
- step(16);wait(lambda:any(x['path'].endswith('/orderList' if spot else '/algoOrder') and x['method']=='DELETE' for x in platform()['events'][off:]),'replace')
+ step(16);wait(lambda:any((x['path'].endswith('/cancel-algos') and x['method']=='POST' if okx else x['path'].endswith('/orderList' if spot else '/algoOrder') and x['method']=='DELETE') for x in platform()['events'][off:]),'replace')
  wait(lambda:len(platform()['protected'])==1,'new protection')
  time.sleep(.6);platform('trigger')
  wait(flat,'flat')

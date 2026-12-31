@@ -1,4 +1,7 @@
 ((action)=>{
+ const venue=/*QA_VENUE*/"binance"
+ const name=venue==='binance'?'币安':'OKX'
+ const selected='#pref-交易 main[data-trade-platform="'+venue+'"]'
  const spot=/*QA_SPOT*/false
  const all=(q)=>Array.from(document.querySelectorAll(q)).filter(e=>e.getClientRects().length)
  const get=(s,scope='')=>all(scope+' button').find(x=>!x.disabled&&[x.textContent.trim(),x.getAttribute('aria-label')].includes(s))
@@ -23,7 +26,7 @@
     report(all('[role=option],[role=menuitem]').length?60:document.body.innerText.match(/deepseek.v4.pro/i)?61:document.body.innerText.includes('添加模型')?62:46);return
    }
    const e=all('[contenteditable=true], textarea')[0];if(!e){report(47);return}
-   const text='模拟验收'+action+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
+   const text='模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
    e.focus()
    if(e.nodeName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,text);e.dispatchEvent(new Event('input',{bubbles:true}))}
    else{document.execCommand('selectAll',false);document.execCommand('insertText',false,text)}
@@ -58,17 +61,17 @@
  const run=()=>{
   switch(action){
    case 1:return go('settings')
-   case 2:return click('开通','#pref-交易')
+   case 2:return click('开通',selected)
    case 3:return all('dialog button').some(b=>b.disabled&&b.textContent.includes('复查后开放'))&&click('平台模拟','dialog')
    case 4:return click('打开系统安全窗口')
    case 5:return click('检查权限和账户模式')
    case 6:return click('保存限额')
    case 7:return click('试挂最小限价单并撤销')
    case 8:return msg.includes('平台模拟')&&click('确认下单')
-   case 9:return !!get('管理','#pref-交易')
+   case 9:return !!get('管理',selected)
    case 10:return go('agent')
    case 11:return click('核对平台模拟单')
-   case 12:return (!spot||msg.includes('现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认在币安模拟下单')
+   case 12:return (!spot||msg.includes('现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认在'+name+'模拟下单')
    case 13:return go('strategies')
    case 14:return active&&has('等待成交')&&native('撤单')
    case 15:return active&&has('手续费')&&has('已成交')&&has('止损')
@@ -80,9 +83,9 @@
    case 32:return native('允许新开仓')
    case 33:return has('已撤销')&&has('已结束')
    case 34:return !active&&cards.length>=3&&has('已结束')
-   case 35:return click('管理','#pref-交易')
+   case 35:return click('管理',selected)
    case 36:{const a=window.confirm;window.confirm=()=>true;try{return click('停用平台模拟')}finally{window.confirm=a}}
-   case 37:return !!get('开通','#pref-交易')&&!all('dialog').length
+   case 37:return !!get('开通',selected)&&!all('dialog').length
   }
  }
  const diagnose=code=>window.__TAURI_INTERNALS__.invoke('trading',{request:{portal:'gateStatus',step:code}})

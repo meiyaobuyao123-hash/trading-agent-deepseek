@@ -88,7 +88,8 @@ impl Router {
         });
     }
 }
-fn valid_summary(v: &Value, ready: bool) -> bool {
+const DEMO_PLATFORMS: &[&str] = &["binance", "okx"];
+fn valid_summary(v: &Value, ready: &[&str]) -> bool {
     let Some(rows) = v.as_array() else {
         return false;
     };
@@ -97,11 +98,13 @@ fn valid_summary(v: &Value, ready: bool) -> bool {
             .iter()
             .all(|&name| {
                 rows.iter().any(|r| {
-                    let bound = ready && name == "binance";
+                    let bound = ready.contains(&name);
                     r["platform"] == name
                         && r["environments"] == if bound { json!(["demo"]) } else { json!([]) }
                         && (r["ready"] == json!([])
-                            || name == "binance" && !bound && r["ready"] == json!(["demo"]))
+                            || DEMO_PLATFORMS.contains(&name)
+                                && !bound
+                                && r["ready"] == json!(["demo"]))
                 })
             })
 }
@@ -114,14 +117,20 @@ impl Execution {
         if first != json!({"event":"ready","protocol":1}) {
             return Err("交易服务启动协议异常".into());
         }
-        let phase = worker.desktop("binding", Value::Null)?;
-        if phase != "none" {
-            if !matches!(phase.as_str(), Some("ready" | "verified" | "deleting")) {
-                return Err("本机绑定记录异常".into());
+        let mut ready = Vec::new();
+        for &platform in DEMO_PLATFORMS {
+            let phase = worker.desktop(platform, "binding", Value::Null)?;
+            if phase != "none" {
+                if !matches!(phase.as_str(), Some("ready" | "verified" | "deleting")) {
+                    return Err("本机绑定记录异常".into());
+                }
+                worker.helper(platform, "load")?;
+                if phase == "ready" {
+                    ready.push(platform)
+                }
             }
-            worker.helper("load")?;
         }
-        if !valid_summary(&worker.summary("trade_status")?, phase == "ready") {
+        if !valid_summary(&worker.summary("trade_status")?, &ready) {
             return Err("交易服务启动状态异常".into());
         }
         Ok(worker)
@@ -151,10 +160,10 @@ impl Execution {
         let pending: Pending = Default::default();
         let replies = pending.clone();
         let (tx, rx) = mpsc::channel();
-        let (alerts, stream) = mpsc::channel::<(String,String)>();
+        let (alerts, stream) = mpsc::channel::<(String, String)>();
         thread::spawn(move || {
             for text in stream {
-                let _ = crate::notifications::notice(&text.0,&text.1);
+                let _ = crate::notifications::notice(&text.0, &text.1);
             }
         });
         thread::spawn(move || {
@@ -182,7 +191,10 @@ impl Execution {
                     }
                 } else if f["event"] == "notice" && f["ref"] != "trial" {
                     if let Some(t) = f["message"].as_str() {
-                        let _ = alerts.send((format!("order-{}",f["ref"].as_str().unwrap_or("")),t.chars().take(150).collect()));
+                        let _ = alerts.send((
+                            format!("order-{}", f["ref"].as_str().unwrap_or("")),
+                            t.chars().take(150).collect(),
+                        ));
                     }
                 }
             }
@@ -238,11 +250,11 @@ impl Execution {
     fn ticket(&self, t: &Value) -> Result<Value, String> {
         self.ask("ticket", t.clone())
     }
-    fn desktop(&self, op: &str, body: Value) -> Result<Value, String> {
-        self.ask("desktop", json!({"op":op,"body":body}))
+    fn desktop(&self, platform: &str, op: &str, body: Value) -> Result<Value, String> {
+        self.ask("desktop", json!({"op":op,"body":body,"platform":platform}))
     }
     // The native host owns only the write end of the secret pipe. Its read end is in Node.
-    fn helper(self: &Arc<Self>, op: &str) -> Result<Value, String> {
+    fn helper(self: &Arc<Self>, platform: &'static str, op: &str) -> Result<Value, String> {
         let _guard = self.1.try_lock().map_err(|_| "凭证窗口已打开")?;
         let mut command = {
             let w = self.0.lock().map_err(|_| "交易服务不可用")?;
@@ -263,7 +275,7 @@ impl Execution {
             _ => return Err("不支持此操作".into()),
         };
         let mut child = command
-            .args([action, "binance", "demo"])
+            .args([action, platform, "demo"])
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -273,7 +285,7 @@ impl Execution {
         drop(command);
         let w = self.clone();
         let method = op.to_owned();
-        let job = thread::spawn(move || w.desktop(&method, Value::Null));
+        let job = thread::spawn(move || w.desktop(platform, &method, Value::Null));
         let start = std::time::Instant::now();
         let ok = loop {
             if let Ok(Some(s)) = child.try_wait() {
@@ -291,17 +303,17 @@ impl Execution {
             if op == "authorize"
                 && job.is_finished()
                 && self
-                    .desktop("binding", Value::Null)
+                    .desktop(platform, "binding", Value::Null)
                     .is_ok_and(|x| x == "verified")
             {
-                let _ = self.desktop("unsaved", Value::Null);
+                let _ = self.desktop(platform, "unsaved", Value::Null);
             }
             self.0.lock().unwrap().process.stdin.take();
             return Err("安全窗口已关闭或平台检查未通过，请核对凭证".into());
         }
         let result = job.join().map_err(|_| "请核对交易状态")??;
         if op == "disable" {
-            self.desktop("forgotten", Value::Null)?;
+            self.desktop(platform, "forgotten", Value::Null)?;
         }
         Ok(result)
     }
@@ -316,9 +328,15 @@ impl Execution {
     ) -> Result<Value, String> {
         let body = &input["params"];
         let op = input["op"].as_str().ok_or("缺少操作")?;
-        if body.get("environment").is_some_and(|v| v != "demo")
-            || body.get("platform").is_some_and(|p| p != "binance")
-        {
+        let platform = match body.get("platform") {
+            None if matches!(op, "manage" | "history" | "halt" | "resume") => "binance",
+            Some(p) => *DEMO_PLATFORMS
+                .iter()
+                .find(|&&id| p == id)
+                .ok_or("平台尚未开放")?,
+            _ => return Err("请选择交易平台".into()),
+        };
+        if body.get("environment").is_some_and(|v| v != "demo") {
             return Err("完成代码复查后开放".into());
         }
         let t = crate::license::current();
@@ -349,23 +367,28 @@ impl Execution {
         let id = &body["draft"];
         let rev = &body["rev"];
         match op {
-            "authorize" | "disable" => self.helper(op),
-            "limits" | "test" | "check" => self.desktop(op, body["body"].clone()),
-            "confirm" | "manage" | "history" | "halt" | "resume" => self.desktop(op, body.clone()),
+            "authorize" | "disable" => self.helper(platform, op),
+            "limits" | "test" | "check" => self.desktop(platform, op, body["body"].clone()),
+            "confirm" | "manage" | "history" | "halt" | "resume" => {
+                self.desktop(platform, op, body.clone())
+            }
             "preview" | "submit" => {
                 if !id.as_str().is_some_and(|s| s.len() <= 64) || !rev.is_u64() {
                     return Err("无效草稿".into());
                 }
                 let draft = strategy(json!({"op":"tradeDraft","id":id,"rev":rev}))?;
                 if op == "preview" {
-                    return self.desktop("preview", draft);
+                    return self.desktop(platform, "preview", draft);
                 }
                 let hash = &body["hash"];
-                let proposal =
-                    self.desktop("approve", json!({"hash":hash,"draft":id,"rev":rev}))?;
+                let proposal = self.desktop(
+                    platform,
+                    "approve",
+                    json!({"hash":hash,"draft":id,"rev":rev}),
+                )?;
                 let intent =
                     strategy(json!({"op":"issueTrade","id":id,"rev":rev,"proposal":proposal}))?;
-                self.desktop("execute", json!({"hash":hash,"intent":intent}))
+                self.desktop(platform, "execute", json!({"hash":hash,"intent":intent}))
             }
             _ => Err("不支持此操作".into()),
         }
@@ -393,12 +416,12 @@ mod tests {
     fn readiness_denies_duplicate_incomplete_and_open_rows() {
         let mut v = json!(["hyperliquid", "binance", "okx", "futu", "fund"]
             .map(|platform| json!({"platform":platform,"environments":[],"ready":[]})));
-        assert!(valid_summary(&v, false));
+        assert!(valid_summary(&v, &[]));
         v[4]["ready"] = json!(["live"]);
-        assert!(!valid_summary(&v, false));
+        assert!(!valid_summary(&v, &[]));
         v[4] = v[0].clone();
-        assert!(!valid_summary(&v, false));
-        assert!(!valid_summary(&json!([]), false));
+        assert!(!valid_summary(&v, &[]));
+        assert!(!valid_summary(&json!([]), &[]));
     }
     #[test]
     fn limited_projection() {
@@ -448,7 +471,7 @@ mod tests {
         let rows = status.as_array().unwrap();
         assert_eq!(rows.len(), 5);
         assert!(rows.iter().all(|r| r["environments"] == json!([])));
-        assert!(valid_summary(&status, false));
+        assert!(valid_summary(&status, &[]));
         assert!(rows
             .iter()
             .any(|r| r["platform"] == "binance" && r["ready"] == json!(["demo"])));
