@@ -42,7 +42,7 @@ export function showLicenseGate(){
  const reasons:Record<string,[string,string,string]>={
   DAMAGED:['安装包可能损坏，请保留数据并从官网下载。','去官网下载','download'],
   EXPIRED:['有效期已结束，续费后可以继续使用。','续费','renew'],
-  OTHER_MAC:['请先在我的授权中解绑原设备，或购买另一份授权。','购买授权码','purchase'],
+  OTHER_MAC:['授权码只能用于首次激活的 Mac，不能更换。请在原设备使用，或为这台 Mac 另购授权码。','购买授权码','purchase'],
   ENDED:['请核对购买记录和设备状态。','查看账户','licenses'],
   WINDDOWN:['请先处理持仓，再核对绑定。','查看账户','licenses'],
   EXPIRED_WINDDOWN:['请先处理持仓或续费。','续费','renew'],
