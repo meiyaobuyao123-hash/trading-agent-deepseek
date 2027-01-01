@@ -26,7 +26,7 @@ if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
  assert (src/'Contents/Resources/runtime/trading/pinned/revision').read_text().strip()==sp.check_output(['git','rev-parse','installed/0.15.1'],cwd=core,text=True).strip()
 info=plistlib.loads((src/'Contents/Info.plist').read_bytes())
 assert info['CFBundleIdentifier']==ident
-assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.15.2')
+assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.15.3')
 for port in [41871,41872]:
  with socket.socket() as s:s.bind(('127.0.0.1',port))
 node=shutil.which('node')
@@ -180,7 +180,8 @@ with contextlib.ExitStack() as clean:
  clean.callback(run,['/bin/bash','scripts/experience.sh','stop',q],site)
  lic=data/'license'
  env={'PATH':'/usr/bin:/bin','MA_ISOLATED_TRIAL':str(data),'LANG':'en_US.UTF-8'}
- expiry='--expiry' in sys.argv
+ expire_trade='--wind-position' in sys.argv or '--wind-limit' in sys.argv
+ expiry='--expiry' in sys.argv or expire_trade
  if expiry:
   # Spin up a fresh synthetic annual sale, never modify an existing licence.
   before=set(q.glob('run-sale-*'))
@@ -219,7 +220,7 @@ with contextlib.ExitStack() as clean:
   shutil.copytree(synthetic/'license',lic)
   seed=trial/'seed.mjs'
   run([core/'node_modules/.bin/esbuild',desktop/'scripts/qa-start.mjs','--bundle','--platform=node','--format=esm','--outfile='+str(seed)],core)
-  run([node,seed,data,'--expiry'])
+  if not expire_trade:run([node,seed,data,'--expiry'])
   payload=dict(op='status',version=info['CFBundleShortVersionString'])
  else:
   lic.mkdir(mode=0o700)
@@ -360,6 +361,30 @@ with contextlib.ExitStack() as clean:
   log('PASS three separate disables retain platform protection')
   quit()
   sys.exit(0)
+ if expire_trade:
+  for n in range(1,10):step(n)
+  pending='--wind-limit' in sys.argv
+  off=draft(20 if pending else 21)
+  if pending:
+   wait(lambda:platform()['open']>0,'resting before expiry')
+   platform('fault',kind='holdCancel')
+  else:protected(off)
+  assert sale.stdin.write(b'next\n')==5 and stage('expired')==synthetic
+  step(1);step(49);step(50);step(51)
+  if pending:
+   step(52)
+   platform('fault',kind='')
+   step(53)
+   wait(lambda:not platform()['open'],'pending removed')
+  else:
+   step(16)
+   wait(lambda:any(x['method']=='DELETE' and x['path'].endswith('/algoOrder') for x in platform()['events'][off:]),'replaced after expiry')
+   wait(lambda:len(platform()['protected'])==1,'protected')
+   step(19)
+   wait(flat,'closed after expiry')
+  step(54)
+  log('PASS wind-down', 'expired limit' if pending else 'tighten then close')
+  quit();sys.exit(0)
  if expiry:
   import sqlite3
   def qty():
@@ -488,6 +513,9 @@ for down in [true,false]{
  step(41);step(34)
  assert flat() and not platform()['protected']
  step(31);step(32)
+ if '--diagnostic-ui' in sys.argv:
+  for n in [1,55,56,57,58]:step(n)
+  log('PASS diagnosis UI actions')
  step(1);step(35);step(36);step(37)
  wait(lambda:read(data/'gate-helper')=='forgotten','key removal')
  log('PASS terminal state, no duplicate, credential removed')

@@ -87,9 +87,30 @@ pub fn storage_unavailable(){
 pub fn display(t:Value)->Value{
  json!({"state":t["state"],"recoverable":t["recoverable"]==true,"activatedAt":t["activatedAt"],"deadline":t["deadline"],"online":t["online"],"versions":t["versions"],"notice":t["notice"],"offlineUntil":t["offlineUntil"]})
 }
+static INVITE: std::sync::Mutex<Option<String>>=std::sync::Mutex::new(None);
+fn activation_fragment(link:&str)->Option<&str>{
+ let value=link.strip_prefix("moneyagent://activate#")?;
+ (value.len()==16&&value.bytes().all(|b|b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b))).then_some(value)
+}
+pub fn on_link(handle:&AppHandle,link:&str){
+ let Some(v)=activation_fragment(link) else{return};
+ if let Ok(mut pending)=INVITE.lock(){*pending=Some(v.to_owned());}
+ crate::portal::show(handle);
+ if let Some(shell)=handle.get_webview("shell"){let _=shell.eval("window.dispatchEvent(new Event('ma:activation'))");}
+}
+#[test]
+fn activation_link_exact_origin(){
+ assert!(activation_fragment("moneyagent://activate#0000000000000000").is_some());
+ for invalid in ["https://activate#0000000000000000","moneyagent://activate/#0000000000000000","moneyagent://activate?x#0000000000000000","moneyagent://activate#INVALID","moneyagent://activate#0000000000000000&"]{
+  assert!(activation_fragment(invalid).is_none());
+ }
+}
 #[tauri::command]
 pub async fn authorization(webview:Webview,op:String,code:Option<String>)->Result<Value,String>{
  crate::trading::local(&webview)?;
+ if webview.label()=="shell"&&op=="pendingActivation"{
+  return Ok(json!(INVITE.lock().map_err(|_|"无法读取链接")?.take()))
+ }
  if webview.label()=="shell"&&matches!(op.as_str(),"purchase"|"renew"|"recover"|"licenses"|"download"){
   let op=if op=="renew"{"purchase#renew"}else{op.as_str()};
   Command::new("/usr/bin/open").arg(format!("http://127.0.0.1:41871/{op}")).spawn().map_err(|_|"请先打开本机体验服务")?;

@@ -45,6 +45,9 @@ pub fn preference(value:&Value)->Result<Value,String>{
     }
     Ok(json!(*MODE.lock().unwrap()))
 }
+fn critical(body:&str)->bool{
+    ["紧急","持仓不一致","强平","授权失效","止损未","止损没有挂","止损失败","连续三次","连续3次"].iter().any(|s|body.contains(s))
+}
 pub fn send(body:&str)->Result<(),String>{notice("",body)}
 pub fn notice(id:&str,body:&str)->Result<(),String>{
     #[cfg(feature="m1-test")]
@@ -52,20 +55,20 @@ pub fn notice(id:&str,body:&str)->Result<(),String>{
     #[cfg(not(feature="m1-test"))]
     {
         let mode=*MODE.lock().unwrap();
-        if mode%4==2{return Ok(())}
+        let urgent=critical(body);
+        if !urgent&&mode%4==2{return Ok(())}
         if let Some((app,state,_))=TARGET.get(){
-            if state.viewing_records.load(Ordering::SeqCst)&&app.get_window("shell").is_some_and(|w|w.is_focused().unwrap_or(false)&&w.is_visible().unwrap_or(false)&&!w.is_minimized().unwrap_or(true)){return Ok(())}
+            if !urgent&&state.viewing_records.load(Ordering::SeqCst)&&app.get_window("shell").is_some_and(|w|w.is_focused().unwrap_or(false)&&w.is_visible().unwrap_or(false)&&!w.is_minimized().unwrap_or(true)){return Ok(())}
         }
         let text:String=body.chars().filter(|c| !c.is_control()).take(160).collect();
         let arg=std::ffi::CString::new(text).map_err(|_|"通知格式无效")?;
         let key=std::ffi::CString::new(id).map_err(|_|"提醒编号无效")?;
-        if mode%4==1{
+        if !urgent&&mode%4==1{
             if unsafe{ma_notify(arg.as_ptr())}==1{return Ok(())}
             let _=set_mode(mode&4);
         }
-        let urgent=["紧急","持仓不一致","强平","授权失效","止损未","止损失败"].iter().any(|s|body.contains(s));
         let level=if urgent{2}else if id.starts_with("order-"){1}else{0};
-        unsafe{ma_panel(arg.as_ptr(),key.as_ptr(),level,(mode<4) as i32)};
+        unsafe{ma_panel(arg.as_ptr(),key.as_ptr(),level,(urgent||mode<4) as i32)};
         Ok(())
     }
 }
@@ -144,4 +147,9 @@ fn notification_cursor_survives_restart_without_storing_text() {
     assert!(fresh(events,raw.trim().parse().unwrap()).is_empty());
     fs::remove_file(cursor).unwrap();
     fs::remove_dir(dir).unwrap();
+}
+#[test]
+fn critical_events_are_always_visible(){
+    for s in ["止损没有挂出","持仓不一致","被强平","连续三次没有确认","授权失效"]{assert!(critical(s));}
+    assert!(!critical("正常成交"));
 }

@@ -112,7 +112,7 @@ pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
         if let Some(action)=request.get("portal").and_then(Value::as_str){
             #[cfg(feature="license-qa")]
             if action=="gateProgress"||action=="gateStatus"{
-                let n=request["step"].as_u64().filter(|v|(1..=48).contains(v)).ok_or("无效步骤")?;
+                let n=request["step"].as_u64().filter(|v|(1..=58).contains(v)).ok_or("无效步骤")?;
                 let dir=crate::data_path(&app);
                 if !dir.join("gate-local").is_file(){return Err("本次未启用平台回归".into())}
                 std::fs::write(dir.join(if action=="gateProgress"{"runtime/gate-result"}else{"runtime/gate-status"}),n.to_string()).map_err(|_|"未记录步骤")?;

@@ -322,7 +322,7 @@ pub fn valid_decision(input:&Value)->bool{
     match input["op"].as_str(){
         Some("defaultSource"|"chooseBinance"|"chooseHL"|"list"|"publicStatus"|"events"|"seen"|"paper")=>obj.len()==1,
         Some("dismissCard")=>obj.len()==2&&input["id"].as_u64().is_some(),
-        Some("limits")=>obj.len()==3&&input["approved"]==true&&input["value"].as_object().is_some_and(|a|a.len()==5&&a.values().all(|v|v.as_f64().is_some_and(|n|n>0.0&&n<=1e9))),
+        Some("limits")=>obj.len()==3&&input["approved"].is_boolean()&&input["value"].as_object().is_some_and(|a|a.len()==5&&a.values().all(|v|v.as_f64().is_some_and(|n|n>0.0&&n<=1e9))),
         Some("resetPaper"|"pauseAll")=>obj.len()==2&&input["approved"]==true,
         Some("copyDraft"|"chart"|"toggleSource"|"flatten"|"toggleHours"|"reprice"|"switch"|"discard"|"confirm"|"notifyNow"|"pause"|"stop"|"resume"|"cancelPending")=>obj.len()==3&&
             input["id"].as_str().is_some_and(|id|id.len()==36&&id.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-'))&&

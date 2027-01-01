@@ -113,6 +113,16 @@
     &&card.textContent.includes('完成代码复查后开放')&&card.textContent.includes('未提交')
   }
   switch(action){
+   case 49:return click('授权','.preferences74 .stn')
+   case 50:return click('立即核对','#pref-授权')
+   case 51:return document.documentElement.dataset.winddown==='platform'&&all('nav.tc-rail button').find(x=>x.getAttribute('aria-label')==='Agent')?.disabled&&go('strategies')&&!!cards.length
+   case 52:return has('等待成交')&&click('撤单','#platform-orders')
+   case 53:return !!all('dialog.decision33[open]')[0]&&decision('撤单')
+   case 54:return !document.documentElement.dataset.winddown&&!!all('[data-field=note]').length
+   case 55:return click('关于','.preferences74 .stn')
+   case 56:return click('复制诊断记录','#pref-关于')
+   case 57:return all('#pref-关于 small').some(q=>q.textContent.includes('已复制诊断记录'))&&click('导出诊断记录','#pref-关于')
+   case 58:return all('#pref-关于 small').some(q=>q.textContent.includes('如未出现下载'))
    case 1:return go('settings')
    case 2:return click('开通',selected)
    case 3:return all('dialog button').some(b=>b.disabled&&b.textContent.includes('复查后开放'))&&click('平台模拟','dialog')

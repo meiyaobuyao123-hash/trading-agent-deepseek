@@ -69,6 +69,7 @@ export function showLicenseGate(){
   checking=true;showKey();label.textContent='正在核对…';
   try{
    const s=op==='activate'?await invoke<Status>('authorization',{op,code:input.value}):await open(op);
+   if(op==='activate'){viaLink=false;pane.querySelector('#leave-link')?.remove()}
    label.textContent=s.notice??(s.online?'核对成功':'请检查体验环境是否启动。');input.value='';last='';await render(s);
   }catch(e){label.textContent=String(e)}
   finally{checking=false;showKey()}
@@ -89,7 +90,25 @@ export function showLicenseGate(){
   }catch{label.textContent='暂时无法核对策略，请保留数据并检查服务。'}
  }
  async function render(s:Status){
-  const locked=!['ACTIVE','UNSAFE','STALE','CLOCK'].includes(s.state);
+  if(viaLink)return;
+  let locked=!['ACTIVE','UNSAFE','STALE','CLOCK'].includes(s.state);
+  let platform=false,paper=false;
+  if(['EXPIRED','ENDED','WINDDOWN','EXPIRED_WINDDOWN'].includes(s.state)){
+   const [a,b]=await Promise.allSettled([
+    invoke<any>('trading',{request:{portal:'desktopTrade',input:{op:'history',params:{}}}}),
+    control({op:'events'})
+   ]);
+   // On a service interruption keep protection accessible. No permission to start new work.
+   platform=a.status==='rejected'||a.value.strategies.some((v:any)=>v.state!=='已结束');
+   paper=b.status==='rejected'||b.value.items.some((v:any)=>Number(v.paper?.qty)||v.pending||v.paper?.pending);
+   locked=!(platform||paper);
+  }
+  const state=platform||paper?(platform?'platform':'paper'):'';
+  const root=document.documentElement;
+  if((root.dataset.winddown||'')!==state){
+   root.dataset.winddown=state;
+   window.dispatchEvent(new Event('ma:winddown'));
+  }
   pane.hidden=!locked;document.getElementById('trading-shell')!.inert=locked;
   if(wasLocked&&!locked)window.dispatchEvent(new Event('resize'));
   wasLocked=locked;
@@ -126,8 +145,23 @@ export function showLicenseGate(){
   last=s.state;
  }
  showKey();
+ let viaLink=false;
+ const acceptLink=async()=>{
+   const v=await invoke<string|null>('authorization',{op:'pendingActivation'}).catch(()=>null)
+   if(!v||storageLocked)return
+   viaLink=true;entering=true;turn(true);pane.hidden=false;input.value=v;showKey()
+   document.getElementById('trading-shell')!.inert=true;
+   const cancel=document.createElement('button')
+   cancel.className='b7 g';cancel.textContent='返回';cancel.id='leave-link'
+   cancel.onclick=()=>{viaLink=false;entering=false;input.value='';cancel.remove();void sync()}
+   pane.querySelector('#leave-link')?.remove();go.after(cancel)
+   label.textContent='请核对授权码，点击激活后才会提交。'
+ }
+ window.addEventListener('ma:activation',()=>void acceptLink());
  const sync=async()=>{if(!checking)try{await render(await open('status'))}catch{pane.hidden=false;label.textContent='授权服务未启动。'}};
  window.addEventListener('license-change',sync);
+ window.addEventListener('ma:renew',()=>void open('renew').catch(()=>label.textContent='未能打开续费页面'));
+ window.addEventListener('ma:verify',()=>void run('check'));
  window.addEventListener('focus',()=>{if(last.includes('WINDDOWN')||last==='EXPIRED')void run('check')});
- void sync();setInterval(sync,15000);
+ void sync().then(acceptLink);setInterval(sync,15000);
 }

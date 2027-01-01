@@ -548,7 +548,7 @@ fn main() {
                 while !state.stopping.load(Ordering::SeqCst){
                     if !license::visible(&license::current()){
                         let mut pipes=Command::new(resources.join("runtime/node/bin/node"));
-                        if matches!(license::current()["state"].as_str(),Some("EXPIRED_WINDDOWN"|"WINDDOWN")){
+                        if matches!(license::current()["state"].as_str(),Some("EXPIRED_WINDDOWN"|"WINDDOWN"|"EXPIRED"|"ENDED")){
                             // No Harness on cold expiry. Keep only the simulator available for protective actions.
                             let mut m=match market::Channel::attach(&mut pipes){Ok(m)=>m,Err(_)=>break};
                             m.strategy_path=Some(data.clone());
@@ -616,6 +616,9 @@ fn main() {
             if matches!(event,tauri::WindowEvent::Resized(_)){trading::resize(window.app_handle());}
         }).build(tauri::generate_context!()).expect("无法初始化桌面应用");
     app.run(|handle,event|{
+        if let RunEvent::Opened{ref urls}=event{
+            if urls.len()==1 {license::on_link(handle,urls[0].as_str());}
+        }
         if matches!(event,RunEvent::Reopen{..}){portal::show(handle);}
         // Only intercept a user quit with active local work. Programmatic exits have a code.
         if let RunEvent::ExitRequested {code:None,ref api,..}=event{

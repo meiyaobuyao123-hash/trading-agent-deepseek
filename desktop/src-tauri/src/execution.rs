@@ -373,7 +373,7 @@ impl Execution {
         let body = &input["params"];
         let op = input["op"].as_str().ok_or("缺少操作")?;
         let platform = match body.get("platform") {
-            None if matches!(op, "manage" | "history" | "halt" | "resume" | "diagnostics") => "binance",
+            None if matches!(op, "manage" | "history" | "halt" | "resume" | "diagnostics" | "readCaps" | "setCaps") => "binance",
             Some(p) => *DEMO_PLATFORMS
                 .iter()
                 .find(|&&id| p == id)
@@ -384,6 +384,9 @@ impl Execution {
             return Err("完成代码复查后开放".into());
         }
         let t = crate::license::current();
+        if op=="manage" && t["state"]!="ACTIVE" && !matches!(body["op"].as_str(),Some("cancel"|"stop"|"close"|"changeStop"|"pause"|"adopt")){
+            return Err("授权未生效，只能处理已有风险".into());
+        }
         if !matches!(op, "disable" | "history" | "manage" | "halt") {
             if t["state"] != "ACTIVE" {
                 return Err("软件授权未生效".into());
@@ -419,7 +422,7 @@ impl Execution {
         match op {
             "authorize" | "disable" => self.helper(platform, op),
             "limits" | "test" | "check" => self.desktop(platform, op, body["body"].clone()),
-            "confirm" | "manage" | "history" | "halt" | "resume" | "diagnostics" => {
+            "confirm" | "manage" | "history" | "halt" | "resume" | "diagnostics" | "readCaps" | "setCaps" => {
                 self.desktop(platform, op, body.clone())
             }
             "preview" | "submit" => {
