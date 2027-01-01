@@ -1,6 +1,7 @@
 mod trading;
 mod execution;
 mod license;
+mod updater;
 mod market;
 mod portal;
 mod links;
@@ -541,6 +542,7 @@ fn main() {
             let handle=app.handle().clone();
             #[cfg(not(feature="m1-test"))]
             license::schedule(handle.clone(),state.clone());
+            updater::monitor(handle.clone(),state.clone());
             notifications::start(handle.clone(),state.clone(),data.clone());
             supervise_markets(state.clone(),resources.clone());
             thread::spawn(move||{

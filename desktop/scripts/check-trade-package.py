@@ -5,11 +5,22 @@ if not __debug__:sys.exit(64)
 desktop=Path(__file__).resolve().parents[1]
 core=desktop.parents[1]/'trading-core'
 app=desktop/'target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app'
+archived=None
+if len(sys.argv)>1:
+ assert len(sys.argv)==4 and sys.argv[1]=='--archived'
+ archived,digest=sys.argv[2:]
+ assert archived in ('0.16.0','0.16.1','0.17.0','0.17.1') and re.fullmatch('[a-f0-9]{64}',digest)
+ app=desktop/'.build/archived-release'/digest/'MoneyAgent.app'
+ assert app.resolve()==app and app.stat().st_uid==os.getuid()
+ with (desktop/'dist/personal'/f'MoneyAgent_{archived}_aarch64.dmg').open('rb') as src:
+  h=hashlib.sha256()
+  for chunk in iter(lambda:src.read(1<<20),b''):h.update(chunk)
+  assert h.hexdigest()==digest
 assert app.is_dir() and not app.is_symlink()
 import plistlib
 info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
 cfg=__import__('json').loads((desktop/'src-tauri/tauri.conf.json').read_bytes())
-assert info['CFBundleShortVersionString']==cfg['version'] and cfg['version'] in ('0.15.0','0.15.1','0.15.2','0.15.3','0.15.4','0.15.5','0.16.0','0.16.1','0.17.0','0.17.1')
+assert info['CFBundleShortVersionString']==(archived or cfg['version']) and cfg['version'] in ('0.15.0','0.15.1','0.15.2','0.15.3','0.15.4','0.15.5','0.16.0','0.16.1','0.17.0','0.17.1')
 assert info['CFBundleIdentifier']=='com.wenruiwei.tradingagent.deepseek'
 pinned=app/'Contents/Resources/runtime/trading/pinned'
 personal=(pinned/'trade-broker.mjs').read_bytes()

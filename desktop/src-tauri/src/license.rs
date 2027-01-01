@@ -10,7 +10,7 @@ fn epoch()->u64{ SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default(
 fn restricted()->Value{json!({"state":"UNACTIVATED","features":[],"offlineUntil":0,"floor":0,"deadline":null})}
 pub fn visible(t:&Value)->bool{matches!(t["state"].as_str(), Some("CLOCK"|"STALE"|"UNSAFE"|"ACTIVE"))}
 pub fn access(t:&Value,op:&str)->bool{
- t["state"]=="ACTIVE" || matches!(op,"events"|"seen"|"list"|"paper"|"pause"|"pauseAll"|"stop"|"flatten"|"cancelPending"|"discard")||
+ t["state"]=="ACTIVE" || matches!(op,"planView"|"events"|"seen"|"list"|"paper"|"pause"|"pauseAll"|"stop"|"flatten"|"cancelPending"|"discard")||
  (op=="publicStatus" && visible(t))
 }
 fn advance(mut t:Value,now:u64,elapsed:u64)->Value{
@@ -129,9 +129,13 @@ pub async fn authorization(webview:Webview,op:String,code:Option<String>)->Resul
   Command::new("/usr/bin/open").arg(format!("https://aitrading1000.com/{op}")).spawn().map_err(|_|"无法打开默认浏览器")?;
   return Ok(display(current()))
  }
- if webview.label()!="shell"||!matches!(op.as_str(),"activate"|"status"|"check"|"updates"|"fetchUpdate")||code.as_ref().is_some_and(|s|s.len()>100){return Err("无效授权请求".into())}
+ if webview.label()!="shell"||!matches!(op.as_str(),"activate"|"status"|"check"|"updates"|"fetchUpdate"|"installUpdate")||code.as_ref().is_some_and(|s|s.len()>100){return Err("无效授权请求".into())}
  if op=="status"{return Ok(display(current()))}
- if op=="fetchUpdate"&&(!matches!(current()["state"].as_str(),Some("ACTIVE"|"UNSAFE"))||!code.as_ref().is_some_and(|v|v.split('.').count()==3&&v.split('.').all(|x|x.parse::<u32>().is_ok()))){return Err("请先核对授权和目标版本".into())}
+ if matches!(op.as_str(),"fetchUpdate"|"installUpdate")&&(!matches!(current()["state"].as_str(),Some("ACTIVE"|"UNSAFE"))||!code.as_ref().is_some_and(|v|v.split('.').count()==3&&v.split('.').all(|x|x.parse::<u32>().is_ok()))){return Err("请先核对授权和目标版本".into())}
+ if op=="installUpdate" {
+  let app=webview.app_handle().clone();
+  return tauri::async_runtime::spawn_blocking(move||crate::updater::install(app,code.unwrap())).await.map_err(|_|"更新助手中断".to_string())?
+ }
  let op=if op=="fetchUpdate"{"download".to_string()}else{op};
  let app=webview.app_handle().clone();
  tauri::async_runtime::spawn_blocking(move||invoke(&app,&op,code).map(display)).await.map_err(|_|"授权服务中断".to_string())?

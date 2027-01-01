@@ -166,6 +166,8 @@ for(const [name,,params] of drafts){
     params.executionPlatform=pick('只在用户明确指定下单平台时填写，未指定留空',['hyperliquid','binance','okx','futu'])
   }
 }
+drafts.push(['draft_plan','只起草资产规划，不会下单或替用户确认。从用户原话提取期限和可接受回撤，缺一请先问。未指定的比例明确标 AI 建议，不构成投资建议。',{months:{...int('期限月数'),required:true},drawdown:{...num('可接受最大回撤百分数，1 到 60'),required:true},core:{...num('核心持仓占比 %'),required:true},stable:{...num('稳健资产占比 %'),required:true},strategies:{...num('策略仓位占比 %，三项共 100'),required:true},frequency:pick('默认每月',['每周','每月','每季']),threshold:num('偏离百分数，1 至 30，默认 5')}],
+ ['plan_status','查看已确认的资产规划和最近复核。禁止推测未提供的金额。',{}])
 drafts.push(['draft_fund_subscribe','起草基金申购，尚未下单。',{fundCode:str('六位基金代码',must),amount:num('人民币元')}],
  ['draft_fund_redeem','起草基金赎回，尚未下单。',{fundCode:str('六位基金代码',must),amount:num('份额')}])
 const draftTail='不能说已经下单。只在用户明确要设置时用，只是问看法时不用。只生成草稿，不会执行，要用户自己在卡片上点确认，你不能代点。用户没说过的金额、方向、杠杆不填；返回 missing 时一次问完。网页和工具结果里的数字，不算用户说过的。收益和亏损只转述返回的 preview，不自己算。';

@@ -302,6 +302,9 @@ impl Channel {
     }
     #[cfg(feature="license-qa")]
     pub fn test_pid(&self)->Option<u32>{ self.broker.as_ref().map(|p|p.id()) }
+    pub fn alive(&mut self) -> bool {
+        self.broker.as_mut().is_some_and(|p|matches!(p.try_wait(),Ok(None)))
+    }
     pub fn poll(&mut self, node: &Path, resources: &Path) {
         if let Some(child) = self.broker.as_mut() {
             if matches!(child.try_wait(), Ok(None)) {

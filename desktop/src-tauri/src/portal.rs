@@ -320,11 +320,17 @@ impl Portal {
 pub fn valid_decision(input:&Value)->bool{
     let Some(obj)=input.as_object() else{return false};
     match input["op"].as_str(){
-        Some("builtInPrices"|"chooseOKX"|"defaultSource"|"chooseBinance"|"chooseHL"|"list"|"publicStatus"|"events"|"seen"|"paper")=>obj.len()==1,
+        Some("planReview")=>obj.len()==3&&input["items"].as_array().is_some_and(|xs|xs.len()<=250&&xs.iter().all(|v|v["environment"]=="live"&&v.as_object().is_some_and(|o|o.keys().all(|k|matches!(k.as_str(),"environment"|"kind"|"id"|"symbol"|"currency"|"amount"|"incomplete"|"strategy")))))&&input["ignored"].as_array().is_some_and(|x|x.len()<=250),
+        Some("planClass")=>obj.len()==3&&input["id"].is_string()&&input["category"].as_u64().is_some_and(|x|x<=2),
+        Some("planHandled")=>obj.len()==2&&input["id"].is_string(),
+        Some("planAccept"|"planDiscard")=>obj.len()==3&&input["approved"]==true&&input["id"].as_str().is_some_and(|s|s.len()==36),
+        Some("planAsset"|"planRate")=>input["amount"].is_string()&&input["date"].is_string()&&input["currency"].is_string()&&
+          (obj.len()==4&&input["op"]=="planRate"||obj.len()==6&&input["op"]=="planAsset"&&input["name"].is_string()&&input["category"].is_u64()),
+        Some("planView"|"builtInPrices"|"chooseOKX"|"defaultSource"|"chooseBinance"|"chooseHL"|"list"|"publicStatus"|"events"|"seen"|"paper")=>obj.len()==1,
         Some("dismissCard")=>obj.len()==2&&input["id"].as_u64().is_some(),
         Some("limits")=>obj.len()==3&&input["approved"].is_boolean()&&input["value"].as_object().is_some_and(|a|a.len()==5&&a.values().all(|v|v.as_f64().is_some_and(|n|n>0.0&&n<=1e9))),
         Some("resetPaper"|"pauseAll")=>obj.len()==2&&input["approved"]==true,
-        Some("copyDraft"|"chart"|"toggleSource"|"selectOKX"|"selectHL"|"selectBinance"|"flatten"|"toggleHours"|"reprice"|"switch"|"discard"|"confirm"|"notifyNow"|"pause"|"stop"|"resume"|"cancelPending")=>obj.len()==3&&
+        Some("resumePreview"|"copyDraft"|"chart"|"toggleSource"|"selectOKX"|"selectHL"|"selectBinance"|"flatten"|"toggleHours"|"reprice"|"switch"|"discard"|"confirm"|"notifyNow"|"pause"|"stop"|"resume"|"cancelPending")=>obj.len()==3&&
             input["id"].as_str().is_some_and(|id|id.len()==36&&id.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-'))&&
             input["rev"].as_u64().is_some_and(|rev|rev>0),
         _=>false

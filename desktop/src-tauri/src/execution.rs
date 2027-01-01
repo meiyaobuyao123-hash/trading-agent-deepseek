@@ -314,6 +314,10 @@ impl Execution {
         }
         }
     }
+    pub fn update_barrier(&self, hold:bool)->Result<(),String>{
+        if self.ask(if hold{"updateFreeze"}else{"updateResume"},Value::Null)? == true {Ok(())}
+        else{Err("交易服务未确认暂停".into())}
+    }
     fn ticket(&self, t: &Value) -> Result<Value, String> {
         self.ask("ticket", t.clone())
     }

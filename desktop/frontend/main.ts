@@ -43,7 +43,7 @@ mount(request=>invoke('trading',{request}),{
 },{
   ...(__M1_TEST__?{}:{...(typeof __MA_TRADE__!=='undefined'&&__MA_TRADE__?{
     trade:(op:string,params?:unknown)=>invoke<any>('trading',{request:op==='status'?{portal:'tradeStatus'}:{portal:'desktopTrade',input:{op,params}}})
-  }:{}),authorization:(op:string)=>invoke<any>('authorization',{op})}),
+  }:{}),authorization:(op:string,code?:string)=>invoke<any>('authorization',{op,code})}),
   onPage:page=>{void invokePortal(page==='events'?'viewRecords':'leaveRecords')},
   sleepPreference:(hold?:boolean)=>invoke<boolean>("trading",{request:{portal:"sleepPreference",hold}}),
   noticeMode:(mode?:number)=>invoke<number>("trading",{request:{portal:"noticeMode",mode}}),

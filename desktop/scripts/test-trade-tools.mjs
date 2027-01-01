@@ -21,10 +21,10 @@ try{
  const builtins=['web_search','web_fetch','ask_user_question']
  assert.deepEqual([...map.keys(),...builtins].sort(),inventory.tools)
  assert.deepEqual(allow,[...baseTools])
- for(const name of ['draft_fund_subscribe','draft_fund_redeem','trade_status','trade_orders']){
+ for(const name of ['draft_fund_subscribe','draft_fund_redeem','trade_status','trade_orders','draft_plan','plan_status']){
   assert(map.has(name)&&allow.includes(name))
  }
- assert.equal(allow.length,32)
- assert.equal(inventory.tools.length,49)
- console.log('PASS 49 registered including 3 framework tools, 32 base, four read/draft tools available')
+ assert.equal(allow.length,34)
+ assert.equal(inventory.tools.length,51)
+ console.log('PASS 51 registered including 3 framework tools, 34 base, six read/draft tools available')
 }finally{for(const stop of release.reverse())if(typeof stop==='function')stop()}
