@@ -11,6 +11,13 @@
           "authorization"
         ]
       }
+    },
+    {
+      "identifier": "allow-shell-action",
+      "description": "本地外壳确认退出、隐藏窗口和切换对话焦点",
+      "commands": {
+        "allow": ["shell_action"]
+      }
     }
   ]
 }

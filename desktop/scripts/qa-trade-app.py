@@ -267,6 +267,18 @@ with contextlib.ExitStack() as clean:
   else:wait(lambda:read(rt/'gate-result')==str(n),n,24)
   cmd.write_text('0')
   log('PASS UI',n)
+ def cmdq():
+  swift=trial/'command-q.swift'
+  swift.write_text("""import Cocoa
+let pid = pid_t(CommandLine.arguments[1])!
+guard let app=NSRunningApplication(processIdentifier:pid),app.bundleIdentifier=="com.wenruiwei.tradingagent.deepseek.licensetest" else{exit(92)}
+for down in [true,false]{
+ let key=CGEvent(keyboardEventSource:nil,virtualKey:12,keyDown:down)!
+ key.flags = .maskCommand
+ key.postToPid(pid)
+}
+""")
+  run(['xcrun','swift',swift,str(proc.pid)])
  def draft(n):
   proof=rt/'mock-draft'
   if proof.is_file():proof.rename(data/f'prev-{n}')
@@ -361,6 +373,17 @@ with contextlib.ExitStack() as clean:
   log('PASS three separate disables retain platform protection')
   quit()
   sys.exit(0)
+ if '--quit-empty' in sys.argv:
+  import sqlite3
+  step(1)
+  with contextlib.closing(sqlite3.connect((data/'strategy/paper.sqlite').as_uri()+'?mode=ro',uri=True)) as db:
+   assert db.execute('select count(*) from strategies').fetchone()==(0,)
+  zero=platform()
+  assert zero['positions']=={} and not zero['open'] and not zero['protected'] and zero['trades']==0
+  cmdq()
+  assert proc.wait(timeout=9)==0
+  log('PASS Cmd-Q no active strategy, no interaction')
+  sys.exit(0)
  if expire_trade:
   for n in range(1,10):step(n)
   pending='--wind-limit' in sys.argv
@@ -392,18 +415,6 @@ with contextlib.ExitStack() as clean:
     return Decimal(db.execute("select json_extract(value,'$.paper.qty') from strategies where id='11111111-1111-4111-8111-111111110015'").fetchone()[0])
   wait(lambda:qty()!=0,'paper fill',40)
   if '--quit-review' in sys.argv:
-   def cmdq():
-    swift=trial/'command-q.swift'
-    swift.write_text("""import Cocoa
-let pid = pid_t(CommandLine.arguments[1])!
-guard let app=NSRunningApplication(processIdentifier:pid),app.bundleIdentifier=="com.wenruiwei.tradingagent.deepseek.licensetest" else{exit(92)}
-for down in [true,false]{
- let key=CGEvent(keyboardEventSource:nil,virtualKey:12,keyDown:down)!
- key.flags = .maskCommand
- key.postToPid(pid)
-}
-""")
-    run(['xcrun','swift',swift,str(proc.pid)])
    step(1)
    cmdq()
    try:step(8)

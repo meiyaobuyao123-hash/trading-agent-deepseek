@@ -664,3 +664,20 @@ mod entrance_tests {
         assert_eq!(calls.load(Ordering::SeqCst),4);
     }
 }
+
+#[cfg(test)]
+#[test]
+fn exit_review_is_available_only_to_the_local_shell() {
+    let permissions: serde_json::Value=serde_json::from_str(include_str!("../permissions/trading.json")).unwrap();
+    let config: serde_json::Value=serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    let grant="allow-shell-action";
+    let rule=permissions["permission"].as_array().unwrap().iter().find(|r|r["identifier"]==grant).expect("exit review is not connected");
+    assert_eq!(rule["commands"]["allow"],serde_json::json!(["shell_action"]));
+    let scopes:Vec<_>=config["app"]["security"]["capabilities"].as_array().unwrap().iter()
+        .filter(|r|r["permissions"].as_array().unwrap().iter().any(|v|v==grant)).collect();
+    assert_eq!(scopes.len(),1);
+    let scope=scopes[0];
+    assert_eq!(scope["webviews"],serde_json::json!(["shell"]));
+    assert_eq!(scope["local"],true);
+    assert!(scope.get("remote").is_none() && scope.get("windows").is_none());
+}

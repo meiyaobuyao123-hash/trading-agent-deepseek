@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@trading-agent/trading-core": "git+https://github.com/meiyaobuyao123-hash/trading-core.git#51a7aa7896b1d09a6e3ff7f9225a693b935887c7"
+    "@trading-agent/trading-core": "git+https://github.com/meiyaobuyao123-hash/trading-core.git#d8e076ecd8af61f41260aab5f458ccf0e718dd6c"
   }
 }

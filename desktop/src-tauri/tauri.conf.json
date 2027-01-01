@@ -17,7 +17,8 @@
             "shell"
           ],
           "permissions": [
-            "allow-trading"
+            "allow-trading",
+            "allow-shell-action"
           ]
         }
       ],
