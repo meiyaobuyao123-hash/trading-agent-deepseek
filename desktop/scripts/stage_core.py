@@ -6,6 +6,23 @@ import shutil
 import subprocess
 from pathlib import Path
 
+TRADE_SHA = '0b0f63b7ff4781139984bd11257a1dc5172757fc5d29df48a0383cba3d53d2dd'
+
+
+def clear_build_helper(directory):
+    # A frozen 0500 copy cannot be overwritten by the next Tauri build.
+    # Only discard a verified duplicate in a generated directory, never the pin.
+    target = directory / 'trade-helper'
+    if target.resolve() != target:
+        raise ValueError('交易助手构建目录不能为链接')
+    if not target.exists():
+        return
+    if (not target.is_file() or target.stat().st_nlink != 1
+            or hashlib.sha256(target.read_bytes()).hexdigest() != TRADE_SHA):
+        raise ValueError('旧构建的交易助手未通过指纹核对')
+    target.unlink()
+
+
 def stage(root,env,node,cached,personal=False):
     trading=root/'.build/resources/trading'
     out=trading/'pinned'
@@ -19,19 +36,25 @@ def stage(root,env,node,cached,personal=False):
             return subprocess.check_output(['git','-C',str(repo),*args],env=env)
         if git('rev-parse','HEAD').decode().strip()!=target or git('status','--porcelain','--','integrations','scripts/build.mjs','native','packages','tsconfig.build.json','tsconfig.json','package.json'):
             raise ValueError('共享层提交或构建源码不匹配')
+        if personal:
+            if hashlib.sha256((repo/'.build/pinned/trade-helper').read_bytes()).hexdigest() != TRADE_SHA:
+                raise ValueError('交易助手封存件指纹不一致')
+            clear_build_helper(repo/'dist')
         subprocess.run([node,repo/'scripts/build.mjs'],cwd=repo,env=env,check=True)
     else:
         repo=root/'trading-runtime/node_modules/@trading-agent/trading-core'
     shutil.copy2(repo/'dist/source-registry.mjs',out/'source-registry.mjs')
     shutil.copy2(repo/'dist/source-registry.mjs',trading.parent/'harness/trading/source-registry.mjs')
     shutil.copy2(root/'trading-runtime/package.json',trading/'package.json')
+    clear_build_helper(out)
+    # cargo test also stages the same resource in the debug target.
+    clear_build_helper(root/'target/debug/runtime/trading/pinned')
+    clear_build_helper(root/'target/aarch64-apple-darwin/release/runtime/trading/pinned')
     if personal:
         helper=repo/'dist/trade-helper'
-        if hashlib.sha256(helper.read_bytes()).hexdigest()!='0b0f63b7ff4781139984bd11257a1dc5172757fc5d29df48a0383cba3d53d2dd':
+        if hashlib.sha256(helper.read_bytes()).hexdigest()!=TRADE_SHA:
             raise ValueError('交易助手指纹不一致')
         shutil.copy2(helper,out/'trade-helper')
-    else:
-        (out/'trade-helper').unlink(missing_ok=True)
     for file in ['trade-broker.mjs','broker.mjs','provider-helper','NOTICE.txt','data-broker.mjs','catalog-worker.mjs','public-broker.mjs','ui.js','style.css']:
         src='data-personal.mjs' if file=='data-broker.mjs' and personal else file
         shutil.copy2(repo/'dist'/src,out/file)

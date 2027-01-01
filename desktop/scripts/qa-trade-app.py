@@ -197,6 +197,43 @@ with contextlib.ExitStack() as clean:
   b=next(x['when'] for x in ev if x.get('type')=='trigger' or not hl and x['method']=='POST' and x['path'].endswith('/order-algo' if okx else '/orderList/oco' if spot else '/algoOrder'))
   assert 0<=b-a<=5000
   log('PASS elapsed ms to venue stop',b-a)
+ if '--notice' in sys.argv:
+  import sqlite3
+  (data/'gate-notice').touch()
+  start()
+  step(1)
+  cmd.write_text('45')
+  wait(lambda:read(rt/'check-panel')=='45 false 0','hidden, zero unread')
+  cmd.write_text('0')
+  db=data/'strategy/paper.sqlite'
+  assert db.is_file() and not db.is_symlink() and db.resolve().is_relative_to(data)
+  stamp=int(time.time()*1000)
+  with contextlib.closing(sqlite3.connect(db)) as test:
+   assert test.execute('SELECT COUNT(*) FROM inbox').fetchone()==(0,)
+   with test:
+    for symbol,id in [('ETH','qa-watch'),('BTC','qa-other')]:
+     row=dict(id=id,kind='alert',rev=1,created=stamp,state='已暂停',preview=dict(kind='crypto'),fields=dict(symbol=symbol,source='hyperliquid',market='perp',metric='price',value=2100,compare='above'))
+     test.execute('INSERT INTO strategies(id,rev,value) VALUES(?,1,?)',(id,json.dumps(row)))
+    test.execute('INSERT INTO inbox(n,stamp,id,msg) VALUES(1,?,?,?)',(stamp,'qa-watch','ETH 条件已满足，仅发出提醒'))
+  cursor=data/'trading/last-alert.seq'
+  wait(lambda:read(rt/'panel-level')=='0' and read(cursor)=='1','native notification and cursor')
+  cmd.write_text('46')
+  wait(lambda:read(rt/'check-panel')=='46 false 1','hidden, one unread, native panel click',6)
+  step(47)
+  wait(lambda:read(rt/'check-panel')=='47 true 1','focused window and matching strategy',5)
+  log('PASS native panel from synthetic inbox, hidden shell, text, dock and bell 0 to 1, cursor, click restores correct alert')
+  quit()
+  (rt/'panel-level').rename(data/'first-panel')
+  start();step(1)
+  cmd.write_text('48')
+  wait(lambda:read(rt/'check-panel')=='48 true 1','restarted with badge, no new panel')
+  time.sleep(7)
+  assert read(cursor)=='1' and not (rt/'panel-level').exists() and read(rt/'check-panel')=='48 true 1'
+  assert Path(sys.argv[sys.argv.index('--notice')+1]).resolve().parent.is_dir()
+  shutil.copyfile(rt/'test-panel.png',sys.argv[sys.argv.index('--notice')+1])
+  quit()
+  log('PASS persisted native cursor, still one unread and no repeated panel across two more polls')
+  sys.exit(0)
  start()
  for n in range(1,10):step(n)
  assert read(data/'gate-helper')=='saved'

@@ -274,6 +274,18 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
                                 let Ok(n)=fs::read_to_string(root.join("gate-step")).unwrap_or_default().parse::<u32>() else{continue};
                                 if n==90{handle.exit(0);break}
                                 if !(1..=48).contains(&n){continue}
+                                if (45..=48).contains(&n) && root.join("gate-notice").is_file(){
+                                    extern "C" { fn ma_qa_card(step:i32)->i32; }
+                                    let Some(window)=handle.get_window("shell") else{continue};
+                                    let dest=root.join("runtime/check-panel");
+                                    let _=handle.run_on_main_thread(move||{
+                                        if n==45 && window.hide().is_err(){return}
+                                        let Ok(visible)=window.is_visible() else{return};
+                                        let result=unsafe {ma_qa_card(n as i32)};
+                                        if result>=0{let _=fs::write(dest,format!("{n} {visible} {result}"));}
+                                    });
+                                    if n!=47{continue}
+                                }
                                 let label=if (20..30).contains(&n){"agent"}else{"shell"};
                                 if let Some(page)=handle.get_webview(label){
                                     let _=page.eval(format!("{}({n})",driver));

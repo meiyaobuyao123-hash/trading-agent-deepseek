@@ -100,6 +100,33 @@ int ma_notify(const char *message) {
 
 
 #ifdef MA_QA
+// Called on our own main queue, only by the isolated notification exercise.
+// This reads the synthetic panel's view, not any screen or other application.
+int ma_qa_card(int step) {
+    NSString *root=NSProcessInfo.processInfo.environment[@"MA_ISOLATED_TRIAL"];
+    if(![NSBundle.mainBundle.bundleIdentifier hasSuffix:@".licensetest"] || ![root hasPrefix:@"/private/tmp/ma12."])return -1;
+    if(![NSFileManager.defaultManager fileExistsAtPath:[root stringByAppendingPathComponent:@"gate-notice"]])return -1;
+    NSInteger n=[NSApp.dockTile.badgeLabel integerValue];
+    if(step!=46)return ma_cards.count==0?(int)n:-1;
+    if(ma_cards.count!=1||n!=1)return -1;
+    MANotice *p=ma_cards.firstObject;
+    if(!p.isVisible||p.isKeyWindow||![p.ref isEqual:@"qa-watch"])return -1;
+    NSView *v=p.contentView;
+    BOOL has=NO;
+    for (NSView *sub in v.subviews) {
+        if([sub isKindOfClass:NSTextField.class]&&[[(NSTextField *)sub stringValue] isEqual:@"ETH 条件已满足，仅发出提醒"]) has=YES;
+    }
+    if(!has)return -1;
+    NSBitmapImageRep *rep=[v bitmapImageRepForCachingDisplayInRect:v.bounds];
+    [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+    if(![[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
+        writeToFile:[root stringByAppendingPathComponent:@"runtime/test-panel.png"] atomically:YES])return -1;
+    NSPoint pt=NSMakePoint(155,54);
+    NSEvent *e=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:pt modifierFlags:0
+               timestamp:0 windowNumber:p.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+    [[v hitTest:pt] mouseDown:e];
+    return 1;
+}
 // Count only notifications submitted by this isolated app during this run.
 void ma_observe_alerts(void) {
     @autoreleasepool {

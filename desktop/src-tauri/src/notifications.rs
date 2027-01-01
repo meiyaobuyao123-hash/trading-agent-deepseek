@@ -127,3 +127,21 @@ fn notifications_arrive_once_in_sequence(){
  assert_eq!(fresh(rows.as_array().unwrap(),1),vec![(2,"BTC"),(4,"ETH")]);
  assert!(fresh(rows.as_array().unwrap(),4).is_empty());
 }
+
+#[test]
+fn notification_cursor_survives_restart_without_storing_text() {
+    let dir = std::env::temp_dir().join(format!("moneyagent-panel-{}-{}",std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&dir).unwrap();
+    let cursor = dir.join("last-alert.seq");
+    let rows = json!([{"n":9,"seen":0,"msg":"合成提醒"}]);
+    let events = rows.as_array().unwrap();
+    let batch = fresh(events,0);
+    assert_eq!(batch.len(),1);
+    persist(&cursor,batch[0].0).unwrap();
+    let raw = fs::read_to_string(&cursor).unwrap();
+    assert_eq!(raw,"9\n");
+    assert!(fresh(events,raw.trim().parse().unwrap()).is_empty());
+    fs::remove_file(cursor).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

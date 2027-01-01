@@ -102,6 +102,7 @@
    case 42:return !active&&!has('已停止')&&!has('已暂停')&&has('已结束')
    case 43:return msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('本机跟踪')&&click('确认在'+name+'模拟下单')
    case 44:return active&&active.textContent.includes('移动止损')&&active.textContent.includes('止损 2450')
+   case 47:return all('.ma-watch .entry15[aria-pressed=true]').some(x=>x.textContent.includes('ETH'))&&!!document.querySelector('.v73-bell[aria-label="通知，未读 1"]')
    case 37:return !!get('开通',selected)&&!all('dialog').length
   }
  }
