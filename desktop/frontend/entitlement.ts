@@ -7,6 +7,29 @@ const message:Record<string,string>={
 };
 const gateLabel=(s:Status)=>message[s.state]??'未能核对授权';
 const gateDate=(v:number|null)=>v?new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false})+' 北京时间':'永久';
+function confirmPaperClose(summary:string){
+ return new Promise<boolean>(resolve=>{
+  const d=document.createElement('dialog')
+  d.className='c7 cf dg decision33'
+  const title=document.createElement('h2')
+  title.textContent='确认模拟平仓？'
+  const p=document.createElement('p')
+  p.textContent=summary
+  const content=document.createElement('section')
+  content.style.padding='22px 22px 0'
+  content.append(title,p)
+  const buttons=document.createElement('div')
+  buttons.className='cff';buttons.style.justifyContent='flex-end'
+  for(const [label,css] of [['取消','g'],['确认平仓','d']]){
+   const b=document.createElement('button')
+   b.className='b7 '+css;b.textContent=label;b.onclick=()=>d.close(css)
+   buttons.append(b)
+  }
+  d.append(content,buttons)
+  d.onclose=()=>{d.remove();resolve(d.returnValue==='d')}
+  document.body.append(d);d.showModal()
+ })
+}
 export function showLicenseGate(){
  const pane=document.querySelector<HTMLElement>('#license-gate')!;
  const get=<T extends HTMLElement=HTMLElement>(q:string)=>pane.querySelector<T>(q)!;
@@ -44,7 +67,7 @@ export function showLicenseGate(){
    for(const x of data.items??[]){
     if(!x.paper||!Number(x.paper.qty))continue;
     const b=document.createElement('button');b.textContent='模拟平仓 · '+x.fields.symbol+' '+x.paper.qty;
-    b.onclick=async()=>{if(window.confirm('确认模拟平仓？'))try{const latest=await control({op:'events'});const current=latest.items.find((v:any)=>v.id===x.id);if(!current||current.paper?.qty!==x.paper.qty){await positions();throw Error()}await control({op:'flatten',id:x.id,rev:current.rev});b.disabled=true;b.textContent='正在平仓'}catch{label.textContent='请核对最新状态。'}};
+    b.onclick=async()=>{if(await confirmPaperClose(x.fields.symbol+' · '+x.paper.qty))try{const latest=await control({op:'events'});const current=latest.items.find((v:any)=>v.id===x.id);if(!current||current.paper?.qty!==x.paper.qty){await positions();throw Error()}await control({op:'flatten',id:x.id,rev:current.rev});b.disabled=true;b.textContent='正在平仓'}catch{label.textContent='请核对最新状态。'}};
     actions.append(b);
    }
   }catch{label.textContent='暂时无法核对策略，请保留数据并检查服务。'}

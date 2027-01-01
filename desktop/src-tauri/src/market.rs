@@ -147,7 +147,14 @@ impl Channel {
         } else {
             entry
         };
+        #[cfg(not(feature="license-qa"))]
         let mut command = Command::new(node);
+        #[cfg(feature="license-qa")]
+        let mut command = {
+            let mut process = Command::new("/usr/bin/sandbox-exec");
+            process.arg("-p").arg("(version 1)(allow default)(deny network-outbound)").arg(node);
+            process
+        };
         command
             .env_clear()
             .current_dir(resources)
@@ -182,8 +189,12 @@ impl Channel {
         }
         #[cfg(feature="license-qa")]
         {
-            command.arg("--import").arg(format!("data:text/javascript,{}",include_str!("../../scripts/qa-egress.mjs")));
-            if !data {command.arg("--import").arg(format!("data:text/javascript,{}",include_str!("../../scripts/qa-feed.mjs")));}
+            if !data {
+                // A data URL drops ordinary newlines, and treats ? and # as delimiters.
+                let feed: String = include_bytes!("../../scripts/qa-feed.mjs")
+                    .iter().map(|b|format!("%{b:02X}")).collect();
+                command.arg("--import").arg(format!("data:text/javascript,{feed}"));
+            }
         }
         command.arg(entry);
         if let Some(root)=&self.strategy_path{

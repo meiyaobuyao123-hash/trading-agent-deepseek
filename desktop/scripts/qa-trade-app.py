@@ -2,6 +2,7 @@
 import contextlib, json, os, plistlib, re, select, shutil, socket, subprocess as sp, sys, tempfile, time, uuid
 from pathlib import Path
 from decimal import Decimal
+matrix='--matrix' in sys.argv
 spot='--spot' in sys.argv
 okx='--okx' in sys.argv
 hl='--hyperliquid' in sys.argv
@@ -25,7 +26,7 @@ if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
  assert (src/'Contents/Resources/runtime/trading/pinned/revision').read_text().strip()==sp.check_output(['git','rev-parse','installed/0.15.1'],cwd=core,text=True).strip()
 info=plistlib.loads((src/'Contents/Info.plist').read_bytes())
 assert info['CFBundleIdentifier']==ident
-if funds:assert info['CFBundleShortVersionString']=='0.15.1'
+assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.15.2')
 for port in [41871,41872]:
  with socket.socket() as s:s.bind(('127.0.0.1',port))
 node=shutil.which('node')
@@ -50,6 +51,10 @@ with contextlib.ExitStack() as clean:
   p.stdin.write(json.dumps(dict(op=op,**kw)).encode()+b'\n')
   return receive(p)
  s,port=serve(venue+'-demo.mjs')
+ servers={venue:(s,port)}
+ if matrix:
+  assert not spot and not okx and not hl
+  for other in ['okx','hyperliquid']:servers[other]=serve(other+'-demo.mjs')
  def platform(op='status',**kw):
   state=rpc(s,op,**kw)
   if spot and 'spot' in state:
@@ -69,7 +74,12 @@ with contextlib.ExitStack() as clean:
  app=bundle/'Contents'
  for source,name in [('trade-drive-qa.js','qa-driver.js'),('trade-chat-qa.mjs','qa-chat.mjs')]:
   js=(desktop/'scripts'/source).read_text()
+  assert not re.search(r'(?:window|globalThis)\s*\.\s*\w+\s*=(?!=)|\.prototype\.\w+\s*=(?!=)',js)
   assert js.count('/*QA_SPOT*/false')==1 and js.count('/*QA_VENUE*/"binance"')==1
+  if '--expiry' in sys.argv and source=='trade-drive-qa.js':js=js.replace('/*QA_EXPIRE*/false','true')
+  if matrix:
+   assert '/*QA_MULTI*/false' in js
+   js=js.replace('/*QA_MULTI*/false','true')
   if funds:
    assert js.count('/*QA_FUNDS*/false')==1
    js=js.replace('/*QA_FUNDS*/false','true')
@@ -90,9 +100,7 @@ with contextlib.ExitStack() as clean:
   mock={'api':mock['owner'][2:],'secret':'0'*48}
  assert set(mock)==({'api','secret','passphrase'} if okx else {'api','secret'}) and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in mock.values())
  if hl:mock['api']='0x'+mock['api']
- if '--programs' in sys.argv or funds:
-  # Incremental test copy: same esbuild settings as scripts/build.mjs, no test defines.
-  run(['node_modules/.bin/esbuild','integrations/public-broker.ts','--bundle','--format=esm','--platform=node','--target=node24','--outfile='+str(pin/'public-broker.mjs')],core)
+ # Keep the packaged paper and quote engine intact in every UI test.
  broker=pin/'trade-broker.mjs'
  if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
   # Rebuild the unmodified bundled broker in the disposable clone before binding a fresh server.
@@ -104,6 +112,17 @@ with contextlib.ExitStack() as clean:
       '--format=esm','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true',
       '--define:LOCAL_BINANCE_FIXTURE="http://127.0.0.1:'+str(port)+'"'],core)
  assert ('127.0.0.1:'+str(port)).encode() in broker.read_bytes()
+ if matrix:
+  # Three isolated loopback ports. The destination host guard above the fixture transport stays intact.
+  pipes=(core/'integrations/trade-broker.ts').read_text()
+  needle='return direct({...r,url:base+u.pathname+u.search},s)'
+  assert pipes.count(needle)==1
+  local={k:'http://127.0.0.1:'+str(pair[1]) for k,pair in servers.items()}
+  pipes=pipes.replace(needle,"const local="+json.dumps(local)+";const server=u.hostname==='www.okx.com'?local.okx:u.hostname==='api.hyperliquid-testnet.xyz'?local.hyperliquid:base;return direct({...r,url:server+u.pathname+u.search},s)")
+  sp.run([core/'node_modules/.bin/esbuild','--sourcefile=trade-broker.ts','--loader=ts','--bundle','--format=esm',
+    '--platform=node','--target=node24','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true',
+    '--define:LOCAL_BINANCE_FIXTURE='+json.dumps(local['binance'])],input=pipes.encode(),cwd=core/'integrations',check=True,capture_output=True,timeout=30)
+  assert all(v.encode() in broker.read_bytes() for v in local.values())
  qa_id=uuid.uuid4().hex
  text=(core/'native/trade-helper.swift').read_text().replace('/Applications/MoneyAgent.app/Contents/',str(app).removeprefix('/private')+'/')
  text=text.replace('let ident = "com.wenruiwei.tradingagent.deepseek"',f'let ident = "{ident}"')
@@ -141,6 +160,14 @@ with contextlib.ExitStack() as clean:
      exit(0)
  }
  guard CommandLine.arguments.count == 4''')
+ if matrix:
+  demo=rpc(servers['okx'][0],'fixture')
+  address=rpc(servers['hyperliquid'][0],'fixture')['owner']
+  assert re.fullmatch(r'0x[0-9a-f]{40}',address)
+  assert all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in demo.values())
+  assert text.count('input.stringValue=')==1
+  text=text.replace('input.stringValue=', 'input.stringValue=venue=="hyperliquid" ? "'+address+'" : venue=="okx" ? (message.contains("口令") ? "'+demo['passphrase']+'" : message.contains("Secret") ? "'+demo['secret']+'" : "'+demo['api']+'") : ')
+  text=text.replace('["binance.demo","parent-v1"]','["binance.demo","okx.demo","hyperliquid.demo","parent-v1"]')
  swift=trial/'QA.swift'
  swift.write_text(text)
  exe=pin/'trade-helper'
@@ -151,9 +178,52 @@ with contextlib.ExitStack() as clean:
  clean.callback(run,[exe,'cleanup-'+qa_id])
  run(['/bin/bash','scripts/experience.sh','smoke',q],site)
  clean.callback(run,['/bin/bash','scripts/experience.sh','stop',q],site)
- lic=data/'license';lic.mkdir(mode=0o700)
+ lic=data/'license'
  env={'PATH':'/usr/bin:/bin','MA_ISOLATED_TRIAL':str(data),'LANG':'en_US.UTF-8'}
- payload=dict(op='activate',version='0.15.1',code=json.loads((q/'trial.json').read_bytes())['forever'])
+ expiry='--expiry' in sys.argv
+ if expiry:
+  # Spin up a fresh synthetic annual sale, never modify an existing licence.
+  before=set(q.glob('run-sale-*'))
+  # Bind this run's synthetic licence helper. Never look for a production bundle.
+  checkout=(site/'scripts/package-flow.ts').read_text()
+  oldpath="join(root,'installed/MoneyAgent.app/Contents/Resources/runtime/license-helper')"
+  assert checkout.count(oldpath)==1
+  fixture=trial/'sale.mjs'
+  assert checkout.count('JSON.stringify({op,code})')==1
+  source=checkout.replace(oldpath,'process.argv[4]').replace('JSON.stringify({op,code})','JSON.stringify({op,code,version:process.argv[5]})')
+  sp.run([site/'node_modules/.bin/esbuild','--bundle','--format=esm','--platform=node','--sourcefile=package-flow.ts','--loader=ts',
+   '--banner:js=import {createRequire as saleRequire} from "node:module"; const require=saleRequire(import.meta.url);',
+   '--outfile='+str(fixture)],cwd=site/'scripts',input=source.encode(),capture_output=True,timeout=15,check=True)
+  sale=sp.Popen([node,fixture,q,'--supervised',helper,info['CFBundleShortVersionString']],cwd=site,stdin=sp.PIPE,stdout=sp.PIPE,stderr=sp.PIPE,bufsize=0)
+  def close_sale():
+   sale.stdin.close()
+   try:sale.wait(timeout=5)
+   except sp.TimeoutExpired:sale.terminate();sale.wait(timeout=4)
+  clean.callback(close_sale)
+  def stage(name):
+   while select.select([sale.stdout],[],[],16)[0]:
+    line=sale.stdout.readline()
+    if not line:
+     # Only structural diagnostics from the synthetic process.
+     frames=sale.stderr.read(4096)
+     log('fixture phase',name,'exception category',re.findall(rb'(?:AssertionError|TypeError|RangeError|ERR_[A-Z_]+|ENOENT)',frames)[:3])
+     raise AssertionError('sale failed')
+    if line.startswith(b'SYNC '):
+     _,stepname,folder=line.decode().split()
+     assert stepname==name and re.fullmatch(r'run-sale-[a-zA-Z0-9_-]+',folder)
+     d=(q/folder).resolve(strict=True)
+     assert d.parent==q and d not in before
+     return d
+   raise AssertionError('timeout waiting for sale')
+  synthetic=stage('active')
+  shutil.copytree(synthetic/'license',lic)
+  seed=trial/'seed.mjs'
+  run([core/'node_modules/.bin/esbuild',desktop/'scripts/qa-start.mjs','--bundle','--platform=node','--format=esm','--outfile='+str(seed)],core)
+  run([node,seed,data,'--expiry'])
+  payload=dict(op='status',version=info['CFBundleShortVersionString'])
+ else:
+  lic.mkdir(mode=0o700)
+  payload=dict(op='activate',version=info['CFBundleShortVersionString'],code=json.loads((q/'trial.json').read_bytes())['forever'])
  r=sp.run([helper,lic],input=json.dumps(payload).encode(),env=env,capture_output=True,timeout=15)
  assert r.returncode==0 and json.loads(r.stdout)['state']=='ACTIVE','isolated licence'
  log('PASS test licence, separate executable, synthetic venue',data.name)
@@ -170,7 +240,7 @@ with contextlib.ExitStack() as clean:
    if f():return
    if n==5 and read(data/'gate-helper').isnumeric():break
    time.sleep(.12)
-  log('TIMEOUT',n,'helper',read(data/'gate-helper'),'last step',read(rt/'gate-result'),'view',read(rt/'gate-status'),'model',read(rt/'mock-draft'),'chat',read(rt/'chat-status'),
+  log('TIMEOUT',n,'helper',read(data/'gate-helper'),'last step',read(rt/'gate-result'),'view',read(rt/'gate-status'),'model',read(rt/'mock-draft'),'chat',read(rt/'chat-status'),'stages',read(rt/'qa-transport')[-60:],
     'recent paths',[(e['method'],e['path']) for e in platform()['events'][-4:]])
   raise AssertionError('gate '+str(n))
  def start():
@@ -181,6 +251,8 @@ with contextlib.ExitStack() as clean:
   proc=sp.Popen([binary],cwd=trial,env=env,stdin=sp.DEVNULL,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
   clean.callback(quit)
   wait(lambda:pidfile.exists(),'Harness',70)
+  # A healthy shell can still have a dead quote/strategy subprocess.
+  wait(lambda:(data/'strategy/paper.sqlite').is_file(),'paper broker',10)
   log('PASS isolated shell, harness and strategy ready')
  def quit():
   if proc.poll() is not None:return
@@ -270,6 +342,45 @@ with contextlib.ExitStack() as clean:
   log('PASS persisted native cursor, still one unread and no repeated panel across two more polls')
   sys.exit(0)
  start()
+ if matrix:
+  step(1)
+  for target in servers:
+   for n in range(2,10):step(n)
+  for idx,(target,(srv,_)) in enumerate(servers.items()):
+   draft(22-idx)
+   wait(lambda:len(rpc(srv,'status')['protected'])==1,'independent protection '+target,10)
+   assert rpc(srv,'status')['positions']['ETHUSDT']>0
+   if idx==0:platform('fault',kind='offline')
+  log('PASS two independent venues opened and protected while binance offline')
+  platform('fault',kind='')
+  step(1);step(48);step(37)
+  for target,(srv,_) in servers.items():
+   state=rpc(srv,'status')
+   assert state['positions']['ETHUSDT']>0 and state['protected']
+  log('PASS three separate disables retain platform protection')
+  quit()
+  sys.exit(0)
+ if expiry:
+  import sqlite3
+  def qty():
+   with contextlib.closing(sqlite3.connect((data/'strategy/paper.sqlite').as_uri()+'?mode=ro',uri=True)) as db:
+    return Decimal(db.execute("select json_extract(value,'$.paper.qty') from strategies where id='11111111-1111-4111-8111-111111110015'").fetchone()[0])
+  wait(lambda:qty()!=0,'paper fill',40)
+  step(1)
+  assert sale.stdin.write(b'next\n')==5 and stage('expired')==synthetic
+  for n in (2,3,4,5):step(n)
+  assert qty()!=0
+  step(6);step(7)
+  wait(lambda:qty()==0,'confirmed paper close',32)
+  log('PASS expired licence, cancel then confirm, paper flat')
+  quit()
+  sys.exit(0)
+ if '--delete-pending' in sys.argv:
+  for n in (1,2,3,4,47,46,45,37):step(n)
+  wait(lambda:read(data/'gate-helper')=='forgotten','pending key removal')
+  assert not platform()['trades']
+  log('PASS deleted pending synthetic credential')
+  sys.exit(0)
  for n in range(1,10):step(n)
  assert read(data/'gate-helper')=='saved'
  assert platform()['positions']['ETHUSDT']==0
@@ -292,6 +403,44 @@ with contextlib.ExitStack() as clean:
    log('PASS program',venue,n,'confirmed run protected pause resume stop exit')
   step(1);step(35);step(36);step(37)
   wait(lambda:read(data/'gate-helper')=='forgotten','key removal')
+  quit()
+  sys.exit(0)
+ if '--disruption' in sys.argv:
+  assert not spot
+  draft(20);step(13)
+  platform('fault',kind='dropCancel')
+  step(14);step(33)
+  wait(lambda:platform()['open']==0,'cancel absent')
+  log('PASS cancel absent')
+  platform('fault',kind='dropProtect')
+  draft(21);step(13)
+  wait(lambda:len(platform()['protected'])==1,'protection absent',30)
+  step(15)
+  log('PASS protection absent')
+  platform('dropStop')
+  wait(lambda:len(platform()['protected'])==1,'restore stop',22)
+  if hl:
+   state=platform('trigger',px=2000)
+   assert not flat() and len(state['protected'])==1
+   log('PASS no fill below stop bound')
+  platform('fault',kind='dropClose');step(19)
+  wait(flat,'close absent',35)
+  wait(lambda:not platform()['protected'],'removed protection',12)
+  log('PASS close absent')
+  for action in ('manualFlat','liquidate','halve'):
+   startidx=draft(21 if action=='liquidate' else 22);protected(startidx);step(13);step(15)
+   before=platform()['positions']['ETHUSDT']
+   assert before>0
+   platform(action)
+   if action=='halve':
+    step(30)
+    assert 0<platform()['positions']['ETHUSDT']<before and platform()['protected']
+    platform('manualFlat')
+   wait(lambda:flat() and not platform()['protected'],'external close',25)
+   step(45 if action=='liquidate' else 46)
+   log('PASS verified',action)
+  step(1);step(48);step(37)
+  wait(lambda:read(data/'gate-helper')=='forgotten','remove all')
   quit()
   sys.exit(0)
  draft(20);step(13);step(14);step(33)
@@ -318,3 +467,7 @@ with contextlib.ExitStack() as clean:
  step(1);step(35);step(36);step(37)
  wait(lambda:read(data/'gate-helper')=='forgotten','key removal')
  log('PASS terminal state, no duplicate, credential removed')
+ for n in range(2,10):step(n)
+ step(48);step(37)
+ wait(lambda:read(data/'gate-helper')=='forgotten','remove all')
+ log('PASS re-enable and disable all by actual buttons')

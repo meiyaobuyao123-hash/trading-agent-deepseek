@@ -177,7 +177,10 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         .open(&log_path).map_err(|e| e.to_string())?;
     let stderr = log.try_clone().map_err(|e| e.to_string())?;
     let mut command = Command::new("/usr/bin/sandbox-exec");
-    command.arg("-p").arg(trading::profile(&data, &app.path().home_dir().map_err(|_|"找不到用户目录")?, &node, &harness_resources)).arg(&node);
+    let policy=trading::profile(&data, &app.path().home_dir().map_err(|_|"找不到用户目录")?, &node, &harness_resources);
+    #[cfg(feature="license-qa")]
+    let policy=format!("{policy}\n(deny network-outbound (remote ip \"*:*\"))");
+    command.arg("-p").arg(policy).arg(&node);
     #[cfg(feature="m1-test")]
     if portal_test::enabled(){
         let mock=data.join(format!("tmp/portal-mock-{launch_id}.mjs"));
@@ -186,8 +189,6 @@ fn launch(app: tauri::AppHandle, state: Arc<DesktopState>, data: PathBuf, resour
         command.arg("--import").arg(mock);
         fs::write(data.join("runtime/probe.sb"),trading::profile(&data,&app.path().home_dir().map_err(|_|"home")?,&node,&harness_resources)).map_err(|_|"profile")?;
     }
-    #[cfg(feature="license-qa")]
-    command.arg("--import").arg(format!("data:text/javascript,{}", include_str!("../../scripts/qa-egress.mjs")));
     #[cfg(feature="license-qa")]
     if data.join("gate-local").is_file() {
         let mock=data.join(format!("tmp/trade-mock-{launch_id}.mjs"));

@@ -16,7 +16,7 @@ function endBrowserSession(offline:boolean){
   portalNotice.querySelector('p')!.textContent=offline?'重新打开客户端后，请从菜单再次打开网页版。':'在客户端菜单里点“在浏览器中打开”。客户端重启后，需要再点一次。';
   retry.hidden=!offline;portalNotice.hidden=false;
 }
-async function request(route:string, data?:unknown){
+async function requestPortal(route:string, data?:unknown){
   if(stopped)throw Error('服务已停止');
   const headers=new Headers();
   if(route!=='login')headers.set('Authorization','Bearer '+(localStorage.getItem(storage)??''));
@@ -28,7 +28,7 @@ async function request(route:string, data?:unknown){
   return r;
 }
 async function rpc(route:string,data:unknown){
-  const response=await (await request(route,data)).json();
+  const response=await (await requestPortal(route,data)).json();
   if(response.error)throw Error(response.error);
   return response.result;
 }
@@ -36,7 +36,7 @@ async function watch(){
   let retries=0;
   while(!stopped){
    try{
-    const stream=(await request('events')).body!.pipeThrough(new TextDecoderStream()).getReader();
+    const stream=(await requestPortal('events')).body!.pipeThrough(new TextDecoderStream()).getReader();
     let pending='';
     for(;;){
       const {done,value}=await stream.read();if(done)break;
@@ -47,7 +47,7 @@ async function watch(){
         if(line==='foreground'||line==='background')window.dispatchEvent(new CustomEvent('trading:tick',{detail:line}));
       }
     }
-   }catch{ /* request() handles 401 synchronously */ }
+   }catch{ /* requestPortal() handles 401 synchronously */ }
    if(stopped)return;
    if(retries++>=5)return endBrowserSession(true);
    await new Promise(resolve=>setTimeout(resolve,1000));
@@ -56,11 +56,11 @@ async function watch(){
 async function boot(){
   if(portalLoginCode){
     localStorage.removeItem(storage);
-    const {token}=await (await request('login',{code:portalLoginCode})).json();
+    const {token}=await (await requestPortal('login',{code:portalLoginCode})).json();
     localStorage.setItem(storage,token);
   }
   if(!localStorage.getItem(storage))return endBrowserSession(false);
-  const {agent}=await (await request('bootstrap')).json();
+  const {agent}=await (await requestPortal('bootstrap')).json();
   const frame=document.createElement('iframe');
   frame.title='Agent';frame.referrerPolicy='no-referrer';
   frame.setAttribute('sandbox','allow-same-origin allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox');
@@ -73,7 +73,7 @@ async function boot(){
     strategy:input=>rpc('action',{name:'strategy',input}),
     ths:name=>rpc('action',{name}),
     handoff:async entry=>{await rpc('action',{name:entry.replace?'replace':'connect',entry})}
-  },{authorization:async op=>{if(op!=='status')throw Error('请在客户端核对');return (await (await request('bootstrap')).json()).license},agentPane:frame,openAgentSettings:navigateAgent,openGuide:url=>window.open(url,'_blank','noopener,noreferrer')});
+  },{authorization:async op=>{if(op!=='status')throw Error('请在客户端核对');return (await (await requestPortal('bootstrap')).json()).license},agentPane:frame,openAgentSettings:navigateAgent,openGuide:url=>window.open(url,'_blank','noopener,noreferrer')});
   await watch();
 }
 void boot().catch(()=>endBrowserSession(true));

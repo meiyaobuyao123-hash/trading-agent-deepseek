@@ -1,5 +1,13 @@
 ((action)=>{
- const venue=/*QA_VENUE*/"binance"
+ const multi=/*QA_MULTI*/false
+ const venues=['binance','okx','hyperliquid']
+ const done=document.querySelectorAll('#pref-交易 main .dot15.on').length
+ if(multi&&action===2&&document.documentElement.dataset.gateDone!=='2')document.documentElement.dataset.target=venues[done]
+ if(multi&&action===10&&document.documentElement.dataset.gateDone!=='10'){
+  const i=Number(document.documentElement.dataset.openIndex||0)
+  document.documentElement.dataset.target=venues[i]
+ }
+ const venue=multi?(action>=20&&action<=22?venues[22-action]:action===37?'binance':document.documentElement.dataset.target||'binance'):/*QA_VENUE*/"binance"
  const name=venue==='binance'?'币安':venue==='hyperliquid'?'Hyperliquid':'OKX'
  const selected='#pref-交易 main[data-trade-platform="'+venue+'"]'
  const spot=/*QA_SPOT*/false
@@ -10,10 +18,10 @@
  const click=(s,scope)=>{const el=get(s,scope);if(el){el.click();return true}return false}
  if(action>=20&&action<30){
    const report=n=>{document.title="qa-step-"+n}
-   if(window.gateChat===action){report(all('[contenteditable=true], textarea').some(e=>(e.value??e.textContent).includes('模拟验收'))?51:52);return}
+   if(document.documentElement.dataset.gateChat===String(action)){report(all('[contenteditable=true], textarea').some(e=>(e.value??e.textContent).includes('模拟验收'))?51:52);return}
    report(40)
    if(['继续','我知道了','开始使用','稍后配置','Continue','Configure later'].some(s=>click(s))){report(41);return}
-   if(window.gateStarted!==action&&click('新建会话')){window.gateStarted=action;report(42);return}
+   if(document.documentElement.dataset.gateStarted!==String(action)&&click('新建会话')){document.documentElement.dataset.gateStarted=action;report(42);return}
    const opt=all('button[role=menuitemradio]').find(x=>/deepseek.v4.pro/i.test(x.title+' '+x.textContent))
    if(opt){opt.click();report(43);return}
    if(get('请选择模型')){
@@ -22,53 +30,74 @@
       const pos={bubbles:true,cancelable:true,button:0,clientX:b.x+b.width/2,clientY:b.y+b.height/2,view:window}
       for(const type of ['pointerdown','mousedown','pointerup','mouseup','click'])target.dispatchEvent(type.startsWith('pointer')?new PointerEvent(type,{...pos,pointerType:'mouse'}):new MouseEvent(type,pos))
     }
-    if(!window.openedModel){pointer(get('请选择模型'));window.openedModel=true;report(44);return}
+    if(!document.documentElement.dataset.openedModel){pointer(get('请选择模型'));document.documentElement.dataset.openedModel=true;report(44);return}
     const item=all('button').find(x=>/deepseek.v4.pro/i.test(x.title))
     if(item){pointer(item);report(45);return}
     report(all('[role=option],[role=menuitem]').length?60:document.body.innerText.match(/deepseek.v4.pro/i)?61:document.body.innerText.includes('添加模型')?62:46);return
    }
    const e=all('[contenteditable=true], textarea')[0];if(!e){report(47);return}
    const programs={
-    23:'定投每次 35，每隔 2 小时一次，共 4 次',
+    23:'定投每次 35，每隔 2 小时一次，共 4 次，止损 2300',
     24:'做多网格，本金 300，范围 2400 到 2600，10 格，下方止损 2300',
     25:'做多补仓，首笔 35，每跌 1% 补仓 35，最多加 2 次，止盈 5%，止损 2300',
     26:'分批做多，5 分钟分批，总金额 200，止损 2300',
     27:'已经持仓，按 2% 回撤移动止损',
     28:'条件开多，ETH 价格高于 2400，金额 40，最多 3 次，止损 2300'
    }
-   const text=funds?'模拟验收'+action+(action===20?' 申购 000001 共15元':' 赎回 000001 共15份'):programs[action]?'模拟验收'+action+' '+name+' ETH 永续，1 倍，'+programs[action]+(venue==='hyperliquid'?' USDC':' USDT'):'模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
+   const text=funds?'模拟验收'+action+(action===20?' 申购 000001 共15元':' 赎回 000001 共15份'):programs[action]?'模拟验收'+action+' '+name+' ETH 永续，1 倍，'+programs[action]+(venue==='hyperliquid'?' USDC':' USDT'):'模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20&&!multi?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
    e.focus()
    if(e.nodeName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,text);e.dispatchEvent(new Event('input',{bubbles:true}))}
    else{document.execCommand('selectAll',false);document.execCommand('insertText',false,text)}
-   window.gateChat=action
+   document.documentElement.dataset.gateChat=action
    setTimeout(()=>{const send=get('发送')||get('发送消息')||all('button[type=submit]')[0]
     if(send)send.click();else e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,bubbles:true,cancelable:true}))},250)
    return
  }
- if(window.gateDone===action)return
+ if(document.documentElement.dataset.gateDone===String(action))return
  const go=p=>{
     if(!all('.tc-rail button').length)return false
     const title={settings:'设置',agent:'Agent',strategies:'策略',events:'记录'}[p]
     const nav=all('.tc-rail button').find(x=>x.getAttribute('aria-label')===title)
     if(nav&&nav.getAttribute('aria-current')==='page')return true
     if(nav)nav.click()
-    else window.dispatchEvent(new CustomEvent('trading:navigate',{detail:p}))
-    return !nav
+    return false
  }
  const cards=all('#platform-orders details')
  const msg=all('.trade15-card').map(c=>c.textContent).join('')
  const t=document.querySelector('#platform-orders')?.textContent||''
  const active=cards.find(c=>c.textContent.includes('运行中'))
  const has=(s)=>t.includes(s)
- const native=(s,prompt)=>{
-  if(!get(s,'#platform-orders'))return false
-  // Synchronous responses only to the synthetic QA shell's confirmation dialog.
-  const a=window.confirm,b=window.prompt
-  try{window.confirm=()=>true;window.prompt=()=>prompt
-      return click(s,'#platform-orders')}
-  finally{window.confirm=a;window.prompt=b}
+ const decision=(s,input,scope='#platform-orders')=>{
+  const modal=all('dialog.decision33[open]')[0]
+  if(!modal){click(s,scope);return false}
+  if(input){
+   const field=modal.querySelector('input[aria-label="新止损价"]')
+   if(!field)return false
+   if(field.value!==input){
+    field.focus();field.select()
+    document.execCommand('insertText',false,input)
+    return false
+   }
+  }
+  const submit=modal.querySelector('button[data-decision="accept"]')
+  if(!submit||submit.disabled)return false
+  if(['停止','停止并平仓'].includes(s)){
+   const selected=modal.querySelector('[aria-pressed=true] b')
+   if(selected?.textContent!==(s==='停止'?'停止并保留持仓':'停止并平仓'))return false
+  }
+  submit.click()
+  return true
  }
  const run=()=>{
+  if(/*QA_EXPIRE*/false){
+   const press=()=>{const button=all('#protect button').find(x=>x.textContent.includes('模拟平仓'));if(button)button.click();return !!button}
+   if(action===1)return go('settings')
+   if(action===2)return click('授权','.tc-preferences aside')
+   if(action===3)return click('立即核对','#pref-授权')
+   if(action===4||action===6)return !all('.decision33[open]').length&&press()
+   if(action===5||action===7)return click(action===5?'取消':'确认平仓','dialog.decision33[open]')
+   return false
+  }
   if(funds&&action>=11&&action<=14){
    const card=all('aside[aria-label="基金确认卡"]')[0]
    if(action===14)return !card
@@ -92,30 +121,36 @@
    case 9:return !!get('管理',selected)
    case 10:return go('agent')
    case 11:return click('核对平台模拟单')
-   case 12:return (!spot||msg.includes(local?'本机监控':'现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认在'+name+'模拟下单')
+   case 12:if(multi&&!msg.includes(name))return false
+    if(multi&&get('确认在'+name+'模拟下单')&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端'))document.documentElement.dataset.openIndex=String(venues.indexOf(venue)+1)
+    return (!spot||msg.includes(local?'本机监控':'现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认在'+name+'模拟下单')
    case 13:return go('strategies')
-   case 14:return active&&has('等待成交')&&native('撤单')
-   case 30:return local&&active&&active.textContent.includes('止损 2420')&&has('本机监控')
+   case 14:return active&&has('等待成交')&&decision('撤单')
+   case 45:if(all('#pref-交易').length)return decision('删除平台模拟凭证',null,'#pref-交易');return cards[0]?.textContent.includes('被强平')&&cards[0].textContent.includes('已结束')
+   case 46:if(all('#pref-交易').length)return click('继续开通',selected);return cards[0]?.textContent.includes('在平台上平仓')&&cards[0].textContent.includes('已结束')
+   case 30:return !spot?cards[0]?.textContent.includes('持仓不一致')&&!!get('以平台为准') :local&&active&&active.textContent.includes('止损 2420')&&has('本机监控')
    case 15:return active&&(!local||active.textContent.includes('本机监控'))&&has('手续费')&&has('已成交')&&has('止损')
-   case 16:return native('改止损','2420')
+   case 16:return decision('改止损','2420')
    case 17:return go('events')
    case 18:return has('订单记录')&&has('手续费')&&has('已结束')&&has('2419.9')&&(!spot||has('未卖出的零头'))
-   case 19:return native('停止并平仓')
-   case 31:return native('暂停全部')
-   case 32:return native('允许新开仓')
+   case 19:return decision('停止并平仓')
+   case 31:return decision('暂停全部')
+   case 32:return decision('允许新开仓')
    case 33:return has('已撤销')&&has('已结束')
    case 34:return !active&&cards.length>=3&&has('已结束')
    case 35:return click('管理',selected)
-   case 36:{const a=window.confirm;window.confirm=()=>true;try{return click('停用平台模拟')}finally{window.confirm=a}}
-   case 38:return active&&active.textContent.includes('已处理')&&native('暂停策略')
-   case 39:return has('已暂停')&&native('继续策略')
-   case 40:return active&&native('停止')
-   case 41:return has('已停止')&&native('停止并平仓')
+   case 36:return decision('停用平台模拟',null,'#pref-交易')
+   case 48:return decision('停用全部交易',null,'#pref-交易')
+   case 38:return active&&active.textContent.includes('已处理')&&decision('暂停策略')
+   case 39:return has('已暂停')&&decision('继续策略')
+   case 40:return active&&decision('停止')
+   case 41:return has('已停止')&&decision('停止并平仓')
    case 42:return !active&&!has('已停止')&&!has('已暂停')&&has('已结束')
    case 43:return msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('本机跟踪')&&click('确认在'+name+'模拟下单')
    case 44:return active&&active.textContent.includes('移动止损')&&active.textContent.includes('止损 2450')
-   case 47:return all('.ma-watch .entry15[aria-pressed=true]').some(x=>x.textContent.includes('ETH'))&&!!document.querySelector('.v73-bell[aria-label="通知，未读 1"]')
-   case 37:return !!get('开通',selected)&&!all('dialog').length
+   case 47:if(!all('#pref-交易').length)return all('.ma-watch .entry15[aria-pressed=true]').some(x=>x.textContent.includes('ETH'))&&!!document.querySelector('.v73-bell[aria-label="通知，未读 1"]')
+    return !!get('检查权限和账户模式')&&click('关闭','#pref-交易 dialog')
+   case 37:return !!get('开通',selected)&&!all('dialog').length&&(!multi||all('#pref-交易 main .dot15.on').length===0&&all('#pref-交易 [role=status]').filter(e=>e.textContent.includes('已停用')).length===3)
   }
  }
  const diagnose=code=>window.__TAURI_INTERNALS__.invoke('trading',{request:{portal:'gateStatus',step:code}})
@@ -124,11 +159,13 @@
    if(!pref)go('settings')
    if(pref&&!pref.getClientRects().length)click('交易','.tc-preferences aside')
    diagnose(!pref?1:!pref.getClientRects().length?2:pref.querySelector('[role=alert]')?3:pref.querySelectorAll('main button').length?4:5)
+ }else if([36,45,48].includes(action)){
+   diagnose(all('dialog.decision33[open]').length?19:get('停用平台模拟')?20:get('删除平台模拟凭证')?21:all('#pref-交易 [role=alert]').length?22:all('.onboard15').length?23:24)
  }else if([11,12].includes(action)){
    diagnose(!all('.trade15-card').length?6:msg.includes('止损')?7:8)
  }else if(action>2)diagnose(all('.trade15 [role=alert]').length?9:10)
  if(run()){
-  window.gateDone=action
+  document.documentElement.dataset.gateDone=action
   window.__TAURI_INTERNALS__.invoke('trading',{request:{portal:'gateProgress',step:action}})
  }
 })
