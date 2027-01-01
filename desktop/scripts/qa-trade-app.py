@@ -26,7 +26,7 @@ if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
  assert (src/'Contents/Resources/runtime/trading/pinned/revision').read_text().strip()==sp.check_output(['git','rev-parse','installed/0.15.1'],cwd=core,text=True).strip()
 info=plistlib.loads((src/'Contents/Info.plist').read_bytes())
 assert info['CFBundleIdentifier']==ident
-assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.15.3')
+assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.15.4')
 for port in [41871,41872]:
  with socket.socket() as s:s.bind(('127.0.0.1',port))
 node=shutil.which('node')
@@ -432,17 +432,28 @@ for down in [true,false]{
  assert platform()['positions']['ETHUSDT']==0
  if '--programs' in sys.argv:
   assert not spot
-  for n in range(23,29):
+  for n in ([24,25] if '--ladders' in sys.argv else range(23,29)):
    if '--from' in sys.argv and n<int(sys.argv[sys.argv.index('--from')+1]):continue
    if n==27:
     off=draft(21);protected(off)
    off=draft(n)
+   if n in (24,25):
+    protected(off)
+    # Venue state from the server process, independent of the client view.
+    expected=10 if n==24 else 3
+    wait(lambda:platform()['open']==expected,'venue limits '+str(expected),55)
+    log('PASS resting on venue',venue,n,expected)
    if n==24:
     time.sleep(4.3)
-    platform('quote',px=2480)
-   if n!=27:protected(off)
+    before=platform()['positions']['ETHUSDT']
+    state=platform('crossGrid')
+    assert state['positions']['ETHUSDT']>before
+    wait(lambda:platform()['open']==10 and len(platform()['protected'])==1,'grid replenished and protected',30)
+   if n not in (24,25,27):protected(off)
    step(13);step(44 if n==27 else 15)
-   step(38);step(39);step(40);step(41)
+   step(38)
+   if n in (24,25):wait(lambda:platform()['open']==(0 if n==24 else 1),'pause removes entry levels')
+   step(39);step(40);step(41)
    wait(flat,'closed positions');step(42)
    assert not platform()['protected']
    platform('quote',px=2500)

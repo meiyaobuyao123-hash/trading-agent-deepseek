@@ -109,7 +109,11 @@
    const buy=action===11
    const confirm=Array.from(card.querySelectorAll('button')).find(b=>b.textContent===(buy?'同意协议并申购':'确认赎回'))
    return confirm?.disabled && card.querySelector('h3')?.textContent===(buy?'申购 000001':'赎回 000001')
-    &&card.querySelector('dd')?.textContent===(buy?'15 人民币元':'15 份')
+    &&card.querySelector('.ik .co span')?.textContent===(buy?'申购金额':'赎回份额')
+    &&card.querySelector('.ik .co b')?.textContent===(buy?'15.00':'15')
+    &&card.querySelector('.ik .rt b')?.textContent===(buy?'CNY':'份')
+    &&!!get('核对基金资料','aside[aria-label="基金确认卡"]')
+    &&card.textContent.includes('未取得')&&card.textContent.includes('预计确认日')
     &&card.textContent.includes('完成代码复查后开放')&&card.textContent.includes('未提交')
   }
   switch(action){
