@@ -62,10 +62,12 @@
     if(nav)nav.click()
     return false
  }
- const cards=all('#platform-orders details')
+ const cards=all('#platform-orders [data-strategy]')
  const msg=all('.trade15-card').map(c=>c.textContent).join('')
  const t=document.querySelector('#platform-orders')?.textContent||''
- const active=cards.find(c=>c.textContent.includes('运行中'))
+ const selectedRow=cards.find(c=>c.getAttribute('aria-pressed')==='true')
+ const details=document.querySelector('#platform-orders [data-current]')
+ const active=selectedRow?.textContent.includes('运行中')&&details?.dataset.current===selectedRow.dataset.strategy?{textContent:selectedRow.textContent+details.textContent}:null
  const has=(s)=>t.includes(s)
  const decision=(s,input,scope='#platform-orders')=>{
   const modal=all('dialog.decision33[open]')[0]
@@ -92,7 +94,7 @@
   if(/*QA_EXPIRE*/false){
    const press=()=>{const button=all('#protect button').find(x=>x.textContent.includes('模拟平仓'));if(button)button.click();return !!button}
    if(action===1)return go('settings')
-   if(action===2)return click('授权','.tc-preferences aside')
+   if(action===2)return click('授权','.preferences74 .stn')
    if(action===3)return click('立即核对','#pref-授权')
    if(action===4||action===6)return !all('.decision33[open]').length&&press()
    if(action===5||action===7)return click(action===5?'取消':'确认平仓','dialog.decision33[open]')
@@ -120,10 +122,12 @@
    case 8:return msg.includes('平台模拟')&&click('确认下单')
    case 9:return !!get('管理',selected)
    case 10:return go('agent')
-   case 11:return click('核对平台模拟单')
+   case 11:
+    if(get('平台模拟','.channel')?.getAttribute('aria-pressed')==='false'){click('平台模拟','.channel');return false}
+    return msg.includes(name)&&!!get('确认下单','.trade15-card')
    case 12:if(multi&&!msg.includes(name))return false
-    if(multi&&get('确认在'+name+'模拟下单')&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端'))document.documentElement.dataset.openIndex=String(venues.indexOf(venue)+1)
-    return (!spot||msg.includes(local?'本机监控':'现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认在'+name+'模拟下单')
+    if(multi&&get('确认下单','.trade15-card')&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端'))document.documentElement.dataset.openIndex=String(venues.indexOf(venue)+1)
+    return (!spot||msg.includes(local?'本机监控':'现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认下单','.trade15-card')
    case 13:return go('strategies')
    case 14:return active&&has('等待成交')&&decision('撤单')
    case 45:if(all('#pref-交易').length)return decision('删除平台模拟凭证',null,'#pref-交易');return cards[0]?.textContent.includes('被强平')&&cards[0].textContent.includes('已结束')
@@ -134,7 +138,7 @@
    case 17:return go('events')
    case 18:return has('订单记录')&&has('手续费')&&has('已结束')&&has('2419.9')&&(!spot||has('未卖出的零头'))
    case 19:return decision('停止并平仓')
-   case 31:return decision('暂停全部')
+   case 31:return decision('全部暂停')
    case 32:return decision('允许新开仓')
    case 33:return has('已撤销')&&has('已结束')
    case 34:return !active&&cards.length>=3&&has('已结束')
@@ -146,10 +150,10 @@
    case 40:return active&&decision('停止')
    case 41:return has('已停止')&&decision('停止并平仓')
    case 42:return !active&&!has('已停止')&&!has('已暂停')&&has('已结束')
-   case 43:return msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('本机跟踪')&&click('确认在'+name+'模拟下单')
+   case 43:return msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('本机跟踪')&&click('确认下单','.trade15-card')
    case 44:return active&&active.textContent.includes('移动止损')&&active.textContent.includes('止损 2450')
-   case 47:if(!all('#pref-交易').length)return all('.ma-watch .entry15[aria-pressed=true]').some(x=>x.textContent.includes('ETH'))&&!!document.querySelector('.v73-bell[aria-label="通知，未读 1"]')
-    return !!get('检查权限和账户模式')&&click('关闭','#pref-交易 dialog')
+   case 47:if(!all('#pref-交易').length)return all('.ma-watch .entry15[aria-pressed=true]').some(x=>x.textContent.includes('ETH'))&&!!document.querySelector('button[aria-label="通知，未读 1"]')
+    return !!get('检查权限和账户模式')&&click('取消','#pref-交易 dialog')
    case 37:return !!get('开通',selected)&&!all('dialog').length&&(!multi||all('#pref-交易 main .dot15.on').length===0&&all('#pref-交易 [role=status]').filter(e=>e.textContent.includes('已停用')).length===3)
   }
  }
@@ -157,7 +161,7 @@
  if(action===2){
    const pref=document.getElementById('pref-交易')
    if(!pref)go('settings')
-   if(pref&&!pref.getClientRects().length)click('交易','.tc-preferences aside')
+   if(pref&&!pref.getClientRects().length)click('交易','.preferences74 .stn')
    diagnose(!pref?1:!pref.getClientRects().length?2:pref.querySelector('[role=alert]')?3:pref.querySelectorAll('main button').length?4:5)
  }else if([36,45,48].includes(action)){
    diagnose(all('dialog.decision33[open]').length?19:get('停用平台模拟')?20:get('删除平台模拟凭证')?21:all('#pref-交易 [role=alert]').length?22:all('.onboard15').length?23:24)

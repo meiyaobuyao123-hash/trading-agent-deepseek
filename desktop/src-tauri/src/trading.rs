@@ -180,6 +180,28 @@ pub fn chat_bounds(window:&tauri::Window)->Result<(tauri::LogicalPosition<f64>,t
         tauri::LogicalSize::new((size.width-m.left-m.right).max(1.),(size.height-m.top-m.bottom).max(1.))))
 }
 
+pub static QUIT_REVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+pub fn shell_action(webview:Webview,action:String)->Result<(),String>{
+    local(&webview)?;
+    if webview.label()!="shell"{return Err("仅桌面窗口可操作".into())}
+    let app=webview.app_handle();
+    match action.as_str(){
+        "ready"=>QUIT_REVIEW.store(true,std::sync::atomic::Ordering::SeqCst),
+        "exit" if QUIT_REVIEW.load(std::sync::atomic::Ordering::SeqCst)=>app.exit(0),
+        "hide"=>webview.window().hide().map_err(|_|"未能隐藏窗口")?,
+        "focus"=>{
+            if !app.state::<Arc<crate::DesktopState>>().agent_visible.load(std::sync::atomic::Ordering::SeqCst){
+                return Err("对话尚未显示".into());
+            }
+            app.get_webview("agent").ok_or("对话尚未启动")?.set_focus().map_err(|_|"未能切换至对话区")?;
+        }
+        _=>return Err("不支持的窗口操作".into()),
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn agent_layout(webview:Webview,visible:bool,rect:AgentRect)->Result<(),String>{
     local(&webview)?;

@@ -71,6 +71,8 @@ mount(request=>invoke('trading',{request}),{
       },300);
     };
   }} : {}),
+  onAgentFocus:()=>void invoke('shell_action',{action:'focus'}).catch(()=>{}),
+  shellAction:(action:'ready'|'hide'|'exit')=>invoke<void>('shell_action',{action}),
   onAgentLayout:(rect,visible)=>{
     if(__M1_TEST__ && shellGlobals.__TAURI_INTERNALS__.metadata.currentWebview.label==='automation')return;
     void invoke('agent_layout',{rect,visible}).catch(()=>{

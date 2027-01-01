@@ -467,7 +467,9 @@ with contextlib.ExitStack() as clean:
  step(1);step(35);step(36);step(37)
  wait(lambda:read(data/'gate-helper')=='forgotten','key removal')
  log('PASS terminal state, no duplicate, credential removed')
+ if hl:assert platform('rotateTestWallet')['rotated']
  for n in range(2,10):step(n)
+ if hl:assert platform('walletRotated')['changed']
  step(48);step(37)
  wait(lambda:read(data/'gate-helper')=='forgotten','remove all')
  log('PASS re-enable and disable all by actual buttons')

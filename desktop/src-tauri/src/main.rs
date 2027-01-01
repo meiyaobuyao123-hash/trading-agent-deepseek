@@ -424,9 +424,9 @@ fn main() {
     }
     let builder = tauri::Builder::default();
     #[cfg(feature="m1-test")]
-    let builder=builder.plugin(tauri_plugin_wdio::init()).plugin(tauri_plugin_wdio_webdriver::init()).invoke_handler(tauri::generate_handler![trading::trading,trading::agent_layout,trading::open_guide,trading::test_agent_status]);
+    let builder=builder.plugin(tauri_plugin_wdio::init()).plugin(tauri_plugin_wdio_webdriver::init()).invoke_handler(tauri::generate_handler![trading::trading,trading::agent_layout,trading::shell_action,trading::open_guide,trading::test_agent_status]);
     #[cfg(not(feature="m1-test"))]
-    let builder=builder.invoke_handler(tauri::generate_handler![trading::trading,trading::agent_layout,trading::open_guide,license::authorization]);
+    let builder=builder.invoke_handler(tauri::generate_handler![trading::trading,trading::agent_layout,trading::shell_action,trading::open_guide,license::authorization]);
     let app=builder
         .setup(|app| {
             let data = data_path(app.handle()); private_directory(&data)?;
@@ -587,6 +587,18 @@ fn main() {
         }).build(tauri::generate_context!()).expect("无法初始化桌面应用");
     app.run(|handle,event|{
         if matches!(event,RunEvent::Reopen{..}){portal::show(handle);}
+        // Only intercept a user quit with active local work. Programmatic exits have a code.
+        if let RunEvent::ExitRequested {code:None,ref api,..}=event{
+            if trading::QUIT_REVIEW.load(Ordering::SeqCst) {
+                if let Some(view)=handle.get_webview("shell") {
+                    if view.eval("window.dispatchEvent(new Event('ma:quit-review'))").is_ok() {
+                        api.prevent_exit();
+                        portal::show(handle);
+                        return;
+                    }
+                }
+            }
+        }
         if matches!(event,RunEvent::ExitRequested{..}|RunEvent::Exit){if let Some(state)=handle.try_state::<Arc<DesktopState>>(){state.stopping.store(true,Ordering::SeqCst);
             if let Some(gateway)=handle.try_state::<Arc<portal::Portal>>(){gateway.stop();}
             stop(state.inner());
