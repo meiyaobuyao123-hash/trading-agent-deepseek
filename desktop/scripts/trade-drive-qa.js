@@ -153,7 +153,9 @@
    case 32:return decision('允许新开仓')
    case 33:return has('已撤销')&&has('已结束')
    case 34:return !active&&cards.length>=3&&has('已结束')
-   case 35:return click('管理',selected)
+   case 35:
+    if(!all('#pref-交易').length){click('交易','.preferences74 .stn');return false}
+    return click('管理',selected)
    case 36:return decision('停用平台模拟',null,'#pref-交易')
    case 48:return decision('停用全部交易',null,'#pref-交易')
    case 38:return active&&active.textContent.includes('已处理')&&decision('暂停策略')
