@@ -50,3 +50,4 @@
 #license-gate .al button.bt:enabled,#agent-loading button.chat-retry{background:#1A56F0;color:white;height:44px}
 #license-gate .al button.bt:enabled:hover,#agent-loading button.chat-retry:hover{background:#1246CC}
 #license-gate .al button:disabled{background:#ECEEF2;color:#8A8F99;opacity:1}
+#license-gate .ar{background:transparent;box-shadow:none}#license-gate .cw{background:#fff;border-radius:14px}#license-gate .bt:disabled{background:#e6e9ee;color:#616b7a}#license-gate .recovery34:not([hidden]){display:flex;gap:12px;flex-wrap:wrap;margin:20px 0}#license-gate .recovery34 button,#protect button{border:none;border-radius:100px;padding:13px 20px;font-size:16px}

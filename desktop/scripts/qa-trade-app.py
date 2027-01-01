@@ -483,7 +483,10 @@ for down in [true,false]{
  count=platform()['trades']
  quit();start();step(13);step(15)
  assert read(data/'gate-helper')=='load' and platform()['trades']==count
- step(31);step(32);step(19);step(34)
+ step(31);step(32)
+ step(40)
+ wait(lambda:not flat() and bool(platform()['protected']),'stopped with protected position',10)
+ step(41);step(34)
  assert flat() and not platform()['protected']
  step(1);step(35);step(36);step(37)
  wait(lambda:read(data/'gate-helper')=='forgotten','key removal')

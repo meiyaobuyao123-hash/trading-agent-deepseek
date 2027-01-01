@@ -1,3 +1,4 @@
+import {version as appVersion} from '../src-tauri/tauri.conf.json';
 import {invoke} from '@tauri-apps/api/core';
 import {mount,navigateAgent} from './shared';
 declare const __M1_TEST__: boolean;
@@ -87,6 +88,7 @@ mount(request=>invoke('trading',{request}),{
     });
   },
   openAgentSettings:navigateAgent,
+  version:appVersion,
   openGuide:url=>void invoke('open_guide',{url})
 });
 if(!__M1_TEST__){const {showLicenseGate}=await import('./entitlement');showLicenseGate()}

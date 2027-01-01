@@ -1,7 +1,7 @@
 import {invoke} from '@tauri-apps/api/core';
 type Status={state:string;recoverable?:boolean;deadline:number|null;notice?:string;online:boolean;offlineUntil:number;versions?:string[]};
 const message:Record<string,string>={
- ACTIVE:'授权正常',STORAGE_UNAVAILABLE:'暂时无法读取本机授权',DAMAGED:'程序校验失败，请使用可信安装包。',UNACTIVATED:'激活 MoneyAgent',OTHER_MAC:'已绑定其他设备，请在原设备使用。',
+ ACTIVE:'授权正常',STORAGE_UNAVAILABLE:'暂时无法读取本机授权',DAMAGED:'安装包校验失败',UNACTIVATED:'激活 MoneyAgent',OTHER_MAC:'授权码已绑定其他设备',
  CLOCK:'请检查系统时间并立即核对。',STALE:'离线已满 30 天，请联网核对。',UNSAFE:'请先更新软件，暂不能新建策略。',
  EXPIRED:'授权已到期，请续费。',EXPIRED_WINDDOWN:'授权已到期，只能减仓。',WINDDOWN:'授权已停用，只能减仓。',ENDED:'授权已停用，请核对购买记录。'
 };
@@ -37,6 +37,22 @@ export function showLicenseGate(){
  const label=get('[data-field=msg]'), cells=pane.querySelectorAll<HTMLElement>('.g4 i');
  const open=(op:string)=>invoke<Status>('authorization',{op});
  const control=(input:any)=>invoke<any>('trading',{request:{portal:'strategy',input}});
+ const recovery=document.createElement('section')
+ recovery.className='recovery34';get('.al .sub').after(recovery)
+ const reasons:Record<string,[string,string,string]>={
+  DAMAGED:['安装包可能损坏，请保留数据并从官网下载。','去官网下载','download'],
+  EXPIRED:['有效期已结束，续费后可以继续使用。','续费','renew'],
+  OTHER_MAC:['请先在我的授权中解绑原设备，或购买另一份授权。','购买授权码','purchase'],
+  ENDED:['请核对购买记录和设备状态。','查看账户','licenses'],
+  WINDDOWN:['请先处理持仓，再核对绑定。','查看账户','licenses'],
+  EXPIRED_WINDDOWN:['请先处理持仓或续费。','续费','renew'],
+  STORAGE_UNAVAILABLE:['解锁本机钥匙串后再核对，不会重置原授权。','核对授权','check']
+ }
+ let entering=false
+ function turn(visible:boolean){
+  for(const q of ['.cw','[data-view=not]'])get(q).style.display=visible?(q==='.cw'?'':'contents'):'none'
+  recovery.hidden=visible
+ }
  let checking=false,last='',wasLocked=true,storageLocked=false;
  function showKey(){
   let raw=input.value.toUpperCase().replace(/[\s-]/g,'');
@@ -92,6 +108,21 @@ export function showLicenseGate(){
   // Narrow windows hide the right-hand summary. Show recovery steps beside the input too.
   get('.al .sub').textContent=storageLocked?get('[data-field=note]').textContent:'输入购买后获得的授权码，支持直接粘贴';
   if(s.state.includes('WINDDOWN'))await positions();else actions.replaceChildren();
+  if(s.state!==last)entering=false
+  const reason=reasons[s.state]
+  turn(!reason||entering)
+  if(reason&&!entering){
+   get('.al .sub').textContent=reason[0];get('[data-field=note]').textContent=reason[0]
+   const action=document.createElement('button')
+   action.textContent=reason[1];action.className='bt'
+   action.onclick=()=>void (reason[2]==='check'?run('check'):open(reason[2])).catch(()=>label.textContent='未能打开，请检查服务')
+   recovery.replaceChildren(action)
+   if(!storageLocked&&s.state!=='DAMAGED'){
+    const alt=document.createElement('button');alt.textContent='输入其他授权码'
+    alt.onclick=()=>{entering=true;turn(true);input.focus()};recovery.append(alt)
+   }
+   pane.querySelectorAll('div.lt i').forEach((m,i)=>{m.className=i<Math.max(1,Object.keys(reasons).indexOf(s.state)*4)?'b':''})
+  }
   last=s.state;
  }
  showKey();

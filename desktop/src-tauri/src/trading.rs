@@ -222,7 +222,7 @@ pub fn agent_layout(webview:Webview,visible:bool,rect:AgentRect)->Result<(),Stri
 #[tauri::command]
 pub fn open_guide(webview:Webview,url:String)->Result<(),String>{
     local(&webview)?;
-    if !["https://openapi.futunn.com/futu-api-doc/quick/opend-base.html","https://fuyao.aicubes.cn/admin/","https://app.coinmarketman.com/hypertracker/api-dashboard","https://testnet.binance.vision/","https://demo.binance.com/","https://www.binance.com/en/my/settings/api-management","https://www.okx.com/docs-v5/en/#overview-demo-trading-services","https://www.okx.com/account/my-api"].contains(&url.as_str()){return Err("地址不受支持".into());}
+    if !["https://www.ai100trading.cn/moneyagent/terms","https://www.ai100trading.cn/moneyagent/privacy","https://www.ai100trading.cn/moneyagent/refund","https://www.ai100trading.cn/moneyagent/risk","https://openapi.futunn.com/futu-api-doc/quick/opend-base.html","https://fuyao.aicubes.cn/admin/","https://app.coinmarketman.com/hypertracker/api-dashboard","https://testnet.binance.vision/","https://demo.binance.com/","https://www.binance.com/en/my/settings/api-management","https://www.okx.com/docs-v5/en/#overview-demo-trading-services","https://www.okx.com/account/my-api"].contains(&url.as_str()){return Err("地址不受支持".into());}
     Command::new("/usr/bin/open").arg(url).spawn().map_err(|_|"无法打开说明")?;Ok(())
 }
 // 仅 Harness 子进程使用；本地 UI 和交易所 Broker 不使用此 profile。
