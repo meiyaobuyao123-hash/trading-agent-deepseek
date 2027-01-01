@@ -43,3 +43,20 @@ function feed(url,opt){
 };
 dispatcher.get('https://api.hyperliquid.xyz').intercept({path:'/info',method:'POST'})
  .reply(200,o=>feed('https://api.hyperliquid.xyz/info',o),{headers:{'content-type':'application/json'}}).persist()
+
+dispatcher.get('https://www.okx.com').intercept({path:/^\/api\/v5\/(public|market)\//,method:'GET'})
+ .reply(200,o=>{
+ const url=new URL(o.path,'https://www.okx.com')
+ const stamp=String(Date.now()),instId=url.searchParams.get('instId')
+ if(instId!=='ETH-USDT-SWAP')throw Error('unexpected OKX fixture')
+ const row={ts:stamp,instId}
+ const data={
+ 'public/instruments':{...row,instType:'SWAP',ctType:'linear',state:'live',settleCcy:'USDT',ctValCcy:'ETH',ctVal:'0.1',lotSz:'0.01',minSz:'0.01',tickSz:'0.01',lever:'25'},
+ 'market/ticker':{...row,last:'2500',open24h:'2400',volCcy24h:'5'},
+ 'public/mark-price':{...row,markPx:'2500'},'public/open-interest':{...row,oiCcy:'8',oi:'80'},
+ 'public/funding-rate':{...row,fundingTime:stamp,nextFundingTime:String(+stamp+28800000),fundingRate:'0.0001'},
+ 'market/books':{...row,bids:[['2499.99','1000','0','1']],asks:[['2500.01','1000','0','1']]}
+ }[url.pathname.slice(8)]
+ if(!data)throw Error('unknown route')
+ return JSON.stringify({code:'0',data:[data]})
+ },{headers:{'content-type':'application/json'}}).persist()

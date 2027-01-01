@@ -130,7 +130,7 @@
    case 58:return all('#pref-关于 small').some(q=>q.textContent.includes('如未出现下载'))
    case 1:return go('settings')
    case 2:return click('开通',selected)
-   case 3:return mockLive?click('实盘，使用真实资金','dialog'):all('dialog button').some(b=>b.disabled&&b.textContent.includes('复查后开放'))&&click('平台模拟','dialog')
+   case 3:return mockLive?click('实盘，使用真实资金','dialog'):!!get('实盘，使用真实资金','dialog')&&all('dialog').some(d=>d.textContent.includes('默认平台模拟'))&&click('平台模拟','dialog')
    case 4:return click('打开系统安全窗口')
    case 5:return click('检查权限和账户模式')
    case 6:return click('保存限额')

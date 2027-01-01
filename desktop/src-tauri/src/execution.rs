@@ -404,6 +404,26 @@ impl Execution {
     ) -> Result<Value, String> {
         let body = &input["params"];
         let op = input["op"].as_str().ok_or("缺少操作")?;
+        if op == "fund" {
+            if !matches!(body["step"].as_str(),Some("state"|"disable"|"enable"|"preview"|"confirm")) {
+                return Err("无效操作".into())
+            }
+            if !matches!(body["step"].as_str(),Some("state"|"disable")) {
+                let active=crate::license::current();
+                if active["state"]!="ACTIVE" {return Err("软件授权未生效".into())}
+                self.ticket(&active)?;
+            }
+            return self.ask("fund",body.clone())
+        }
+        if op == "stock" {
+            let active=crate::license::current();
+            if !matches!(body["step"].as_str(), Some("state" | "disable")) {
+                if active["state"]!="ACTIVE" {return Err("软件授权未生效".into())}
+                self.ticket(&active)?;
+            }
+            if !matches!(body["step"].as_str(),Some("state"|"list"|"select"|"trial"|"preview"|"buy"|"disable")) {return Err("无效操作".into())}
+            return self.ask("stock",body.clone())
+        }
         let platform = match body.get("platform") {
             None if matches!(op, "manage" | "history" | "halt" | "resume" | "diagnostics" | "readCaps" | "setCaps") => "binance",
             Some(p) => *DEMO_PLATFORMS

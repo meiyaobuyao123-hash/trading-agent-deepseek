@@ -29,7 +29,7 @@ def sha(p):
 assert not dmg.is_symlink()
 digest=sha(dmg)
 if args.verified_dmg:assert digest==args.verified_dmg
-app=Path('target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app')
+app=root/Path('target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app')
 sp.run([sys.executable,'-B','scripts/check-trade-package.py'],check=True,timeout=200)
 from deployment import verify_program
 mounted=plistlib.loads(sp.check_output(['hdiutil','attach','-readonly','-noautoopen','-nobrowse','-plist',dmg]))

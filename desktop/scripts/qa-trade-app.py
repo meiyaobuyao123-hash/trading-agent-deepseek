@@ -19,6 +19,7 @@ assert re.fullmatch(r'/private/tmp/ma12\.[a-zA-Z0-9]{6}',str(q)) and (q/'.moneya
 src=desktop/'target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app'
 ident='com.wenruiwei.tradingagent.deepseek.licensetest'
 funds=sys.argv[3:]==['--fund-cards']
+native_venues=sys.argv[3:]==['--native-venues']
 if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
  # The regular target may already have been replaced by the personal build.
  # Accept only a previously signed disposable trial under this QA root.
@@ -28,7 +29,7 @@ if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
  assert (src/'Contents/Resources/runtime/trading/pinned/revision').read_text().strip()==sp.check_output(['git','rev-parse','installed/0.15.1'],cwd=core,text=True).strip()
 info=plistlib.loads((src/'Contents/Info.plist').read_bytes())
 assert info['CFBundleIdentifier']==ident
-assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.16.0')
+assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.16.1')
 for port in [41871,41872]:
  with socket.socket() as s:s.bind(('127.0.0.1',port))
 node=shutil.which('node')
@@ -42,7 +43,9 @@ def receive(p):
  return json.loads(p.stdout.readline())
 with contextlib.ExitStack() as clean:
  def serve(name):
-  p=sp.Popen([node,core/'scripts'/name]+(['--simulate-production'] if mock_live else []),stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0,env={})
+  if name in ('opend-demo.mjs','fund-demo.mjs'):
+   p=sp.Popen([node,desktop/'scripts/qa-local-stock.mjs',name],cwd=core,stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0,env={})
+  else:p=sp.Popen([node,core/'scripts'/name]+(['--simulate-production'] if mock_live else []),stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0,env={})
   def stop():
    p.stdin.close()
    try:p.wait(timeout=5)
@@ -53,6 +56,9 @@ with contextlib.ExitStack() as clean:
   p.stdin.write(json.dumps(dict(op=op,**kw)).encode()+b'\n')
   return receive(p)
  s,port=serve(venue+'-demo.mjs')
+ if native_venues:
+  futu,stock_port=serve('opend-demo.mjs')
+  fund,fund_port=serve('fund-demo.mjs')
  servers={venue:(s,port)}
  if matrix:
   assert not spot and not okx and not hl
@@ -85,10 +91,13 @@ with contextlib.ExitStack() as clean:
   if matrix:
    assert '/*QA_MULTI*/false' in js
    js=js.replace('/*QA_MULTI*/false','true')
-  if funds:
+  if funds or native_venues:
    assert js.count('/*QA_FUNDS*/false')==1
    js=js.replace('/*QA_FUNDS*/false','true')
   js=js.replace('/*QA_VENUE*/"binance"',json.dumps(venue))
+  if native_venues and source=='trade-drive-qa.js':
+   stockjs=(desktop/'scripts/qa-native-venues.js').read_text().replace('__PORT__',str(stock_port))
+   js='((action)=>action>=20&&action<30?('+js+')(action):('+stockjs+')(action))'
   (app/'Resources'/name).write_text(js.replace('/*QA_SPOT*/false',json.dumps(spot)))
  binary=app/'MacOS/deepseek-harness-desktop'
  if '--incremental' in sys.argv:
@@ -112,13 +121,29 @@ with contextlib.ExitStack() as clean:
  assert set(mock)==({'api','secret','passphrase'} if okx else {'api','secret'}) and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in mock.values())
  if hl:mock['api']='0x'+mock['api']
  # Keep the packaged paper and quote engine intact in every UI test.
+ if okx or matrix:
+  # Bind the external fixture in the isolated *copy* for pre-built QA apps.
+  # Supply the same transport compiled into the next QA build. Keep broker bytes intact.
+  import base64
+  market_entry=pin/'public-broker.mjs'
+  assert market_entry.resolve(strict=True).is_relative_to(trial) and market_entry.stat().st_nlink==1
+  original_market=market_entry.read_bytes()
+  stub=base64.b64encode((desktop/'scripts/qa-feed.mjs').read_bytes())
+  market_entry.write_bytes(b'import "data:text/javascript;base64,'+stub+b'";\n'+original_market)
+  assert market_entry.read_bytes().split(b'\n',1)[1]==original_market
  broker=pin/'trade-broker.mjs'
  if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
   # Rebuild the unmodified bundled broker in the disposable clone before binding a fresh server.
   assert broker.resolve(strict=True).is_relative_to(trial) and broker.stat().st_nlink==1
   run(['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--platform=node','--target=node24',
        '--format=esm','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true'],core)
- assert b'127.0.0.1' not in broker.read_bytes()
+ # Only the two TCP checks for the fixed OpenD peer may mention loopback.
+ original=broker.read_bytes()
+ if not os.getenv('MA_TEST_ISOLATED_SEED'):
+  for literal in (b'connect(port, "127.0.0.1")',b'peer.remoteAddress === "127.0.0.1"'):
+   assert original.count(literal)==1
+   original=original.replace(literal,b'')
+ assert b'127.0.0.1' not in original and b'http://127.' not in original
  run(['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--platform=node','--target=node24',
       '--format=esm','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true',
       '--define:ISOLATED_MAINNET_MOCK='+json.dumps(mock_live),
@@ -135,6 +160,21 @@ with contextlib.ExitStack() as clean:
     '--platform=node','--target=node24','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true',
     '--define:LOCAL_BINANCE_FIXTURE='+json.dumps(local['binance'])],input=pipes.encode(),cwd=core/'integrations',check=True,capture_output=True,timeout=30)
   assert all(v.encode() in broker.read_bytes() for v in local.values())
+ if native_venues:
+  # Bind only the ticket and wire at the fixture boundary. FundDesktop, the
+  # permission checks and the platform adapters are the same production sources.
+  pipes=(core/'integrations/trade-broker.ts').read_text()
+  a=pipes.index('const funds=demo');b=pipes.index('const connections=',a)
+  pipes=pipes[:a]+'''const funds=new FundDesktop(db,()=>app.valid('fund'),work=>work(Buffer.from('demo-fund'),['buy','redeem','revoke']),(r,s)=>{
+   const u=new URL(r.url)
+   ensure(u.origin==='https://trade.5ifund.com')
+   return direct({...r,url:'http://127.0.0.1:'''+str(fund_port)+''''+u.pathname+u.search},s)
+  })
+  '''+pipes[b:]
+  sp.run([core/'node_modules/.bin/esbuild','--sourcefile=trade-broker.ts','--loader=ts','--bundle','--format=esm',
+    '--platform=node','--target=node24','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true',
+    '--define:LOCAL_BINANCE_FIXTURE='+json.dumps('http://127.0.0.1:'+str(port))],input=pipes.encode(),cwd=core/'integrations',check=True,capture_output=True,timeout=30)
+  assert b'provider-helper' not in broker.read_bytes()
  qa_id=uuid.uuid4().hex
  text=(core/'native/trade-helper.swift').read_text().replace('/Applications/MoneyAgent.app/Contents/',str(app).removeprefix('/private')+'/')
  text=text.replace('let ident = "com.wenruiwei.tradingagent.deepseek"',f'let ident = "{ident}"')
@@ -274,6 +314,7 @@ with contextlib.ExitStack() as clean:
   # Test directories only. Scan the synthetic broker databases AND logs after quitting.
   assert data.parent==q and data.name.startswith('run-') and data.resolve()==data
   values=[v.encode() for k,v in mock.items() if not hl and len(set(v))>1]
+  if native_venues:values.append(b'demo-fund')
   if hl:values.extend(v.encode() for v in qa_seeds)
   if mock_live and venue=='binance':values.append(mock_seed.encode())
   checked=0
@@ -346,6 +387,31 @@ for down in [true,false]{
   b=next(x['when'] for x in ev if x.get('type')=='trigger' or not hl and x['method']=='POST' and x['path'].endswith('/order-algo' if okx else '/orderList/oco' if spot else '/algoOrder'))
   assert 0<=b-a<=5000
   log('PASS elapsed ms to venue stop',b-a)
+ if native_venues:
+  start()
+  for n in range(1,11):step(n)
+  assert rpc(futu,'state')['inventory']==1
+  rpc(futu,'move',mark=91)
+  wait(lambda:rpc(futu,'state')['inventory']==0,'本机止损卖出',22)
+  log('PASS trial, cancel, buy, local stop, sell')
+  rpc(futu,'disconnect',unplug=True)
+  step(1);step(11);step(7);step(8)
+  log('PASS OpenD reconnect and refresh')
+  quit();start()
+  for n in (1,11,12,13,14):step(n)
+  log('PASS stock restart and disable')
+  for n in (15,16,17,35,20,36,37,38,31):step(n)
+  assert rpc(fund,'state')['cash']==485
+  rpc(fund,'state',settle='6001')
+  quit();start();step(15);step(18)
+  (rt/'mock-draft').rename(data/'before-redemption')
+  step(35);step(41);step(42);step(21);step(36);step(39);step(40)
+  wait(lambda:rpc(fund,'state')['shares']==5,'fund redeem')
+  time.sleep(1.5);step(43);step(32);step(33)
+  wait(lambda:rpc(fund,'state')['shares']==20,'fund revoke')
+  time.sleep(1.5);quit();start();step(15);step(19)
+  log('PASS subscription, confirmation, redemption, revoke, restart')
+  quit();sys.exit(0)
  if funds:
   baseline=platform()['events']
   start()

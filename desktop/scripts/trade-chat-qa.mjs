@@ -46,7 +46,7 @@ function answer(input,init={}){
  const limit=text.includes('挂限价')
  const spot=/*QA_SPOT*/false
  const venue=/*QA_MULTI*/false?text.includes('Hyperliquid ETH')?'hyperliquid':text.includes('OKX ETH')?'okx':'binance':/*QA_VENUE*/"binance"
- const common={source:'hyperliquid',symbol:'ETH',market:'perp',executionPlatform:venue}
+ const common={source:venue==='okx'?'okx':'hyperliquid',symbol:'ETH',market:'perp',executionPlatform:venue}
  const programs={
   23:['recurring',{amount:35,stopLossPrice:2300,every:'hours',hours:2,times:4}],
   24:['grid',{direction:'long',amount:300,lower:2400,upper:2600,grids:10,lowerStop:2300}],
@@ -56,7 +56,7 @@ function answer(input,init={}){
   28:['rule',{conditions:[{metric:'price',compare:'above',value:2400}],action:'open',direction:'long',amount:40,times:3,stopLossPrice:2300}]
  }
  const plan=programs[Number(text.match(/模拟验收(2\d)/)?.[1])]
- const p=fundTool?{amount:15,fundCode:'000001'}:plan?{...common,...plan[1]}:{executionPlatform:venue,source:'hyperliquid',symbol:'ETH',market:spot?'spot':'perp',kind:'single',action:spot?'buy':'open_long',amount:35,leverage:1,stopLossPrice:2400,
+ const p=fundTool?{amount:15,fundCode:'000001'}:plan?{...common,...plan[1]}:{executionPlatform:venue,source:venue==='okx'?'okx':'hyperliquid',symbol:'ETH',market:spot?'spot':'perp',kind:'single',action:spot?'buy':'open_long',amount:35,leverage:1,stopLossPrice:2400,
    orderType:limit?'limit':'market',...(limit?{limitPrice:2450}:{takeProfitPrice:2600})}
  if(text.includes('tool_result')){
   writeFileSync('../runtime/mock-draft',text.includes('draftId')?'draft':'failed')

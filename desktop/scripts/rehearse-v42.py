@@ -10,7 +10,8 @@ new=root/'target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app'
 def bundle(base):
  info=plistlib.loads((base/'Contents/Info.plist').read_bytes())
  return info['CFBundleIdentifier'], info['CFBundleShortVersionString']
-assert bundle(APP)==(IDENT,'0.15.5')
+previous={'0.16.0':'0.15.5','0.16.1':'0.16.0','0.17.0':'0.16.1','0.17.1':'0.17.0'}[VERSION]
+assert bundle(APP)==(IDENT,previous)
 assert bundle(new) in ((IDENT,VERSION),(IDENT+'.licensetest',VERSION))
 def active(p, version):
  if '--license-status' not in sys.argv:return
@@ -63,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='ma-rehearsal-',dir='/private/tmp') as t
  assert not any(k==stat.S_IFLNK for k,_ in inventory(DATA).values())
  clone_verified(DATA,p)
  before=counts(p)
- active(p,"0.15.5")
+ active(p,previous)
  with contextlib.redirect_stdout(io.StringIO()):saved=backup(p)
  def metadata(d):return {k:v for k,v in inventory(d).items() if k.split('/')[0] not in (('strategy','trading','license') if '--license-status' in sys.argv else ('strategy','trading'))}
  stable=metadata(p)
@@ -73,5 +74,5 @@ with tempfile.TemporaryDirectory(prefix='ma-rehearsal-',dir='/private/tmp') as t
  assert all(after.get(k)==v for k,v in before.items()) and metadata(p)==stable
  with contextlib.redirect_stdout(io.StringIO()):kept=restore(p,saved)
  assert counts(p)==before and metadata(p)==stable and kept.is_dir()
- active(p,'0.15.5')
+ active(p,previous)
  print('PASS offline snapshot, unchanged inventory, strategy table counts, restore')
