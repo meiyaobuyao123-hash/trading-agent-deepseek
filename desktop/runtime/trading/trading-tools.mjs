@@ -129,7 +129,7 @@ const alertSymbol=str('币种简称如 BTC，币安的股票、商品合约和�
 const amount=num('用户说的金额，美元。没说过就不填');
 const amountType=pick('杠杆大于 1 倍时必填：margin 指本金，position 指仓位价值。用户没说清就不填',['margin','position']);
 const leverage=int('杠杆倍数。用户没说过就不填，按 1 倍处理');
-const stop={stopLossPrice:num('止损价'),stopLossPct:num('止损百分比，5 表示 5%。和止损价只填一个'),takeProfitPrice:num('止盈价'),takeProfitPct:num('止盈百分比。和止盈价只填一个')};
+const stop={stopLossPrice:num('止损价'),stopLossPct:num('止损百分比，5 表示 5%。和止损价只填一个。合约开仓没有指定止损时按波动建议一个并说明依据；现货不默认加止损'),takeProfitPrice:num('止盈价'),takeProfitPct:num('止盈百分比。和止盈价只填一个')};
 const expiresAt=str('到期时间，格式 YYYY-MM-DD HH:mm，本机时区');
 const reason=str('你建议的数字是怎么来的，一两句话。全部由用户给出时不填');
 const draftId=str('草稿编号',must);
@@ -149,7 +149,7 @@ const drafts=[
    amount,amountType,closePct:num('平仓或卖出的比例，100 表示全部'),leverage,orderType:pick('market 市价，limit 限价',['market','limit']),limitPrice:num('限价'),...stop,
    trailPct:num('移动止损的回撤百分比'),trailDiff:num('移动止损的固定价差。和百分比只填一个'),activationPrice:num('到这个价格才开始跟踪，不填就立即开始'),durationMinutes:int('分批的总时长，5 到 10080 分钟'),expiresAt,reason}],
  ['draft_recurring','起草定投：按固定周期买入固定金额。用户说“每周买 100 美元”时用。用户只说 DCA 时，先问清是定投还是越跌越买，越跌越买用 draft_dca。',
-  {source:paperSource,market:pick('默认 spot 现货。perp 是永续 1 倍做多',['spot','perp']),symbol,amount:num('每次买多少，美元。没说过就不填'),every:pick('周期',['hours','day','week','month']),hours:int('周期是 hours 时，每几小时一次'),weekday:int('周期是 week 时，1 到 7，1 是周一'),monthDay:int('周期是 month 时，1 到 31'),time:str('几点买，HH:mm，本机时区'),times:int('买几次，默认 12'),until:str('截止日期 YYYY-MM-DD。和次数只填一个'),maxPrice:num('高于这个价就跳过这次')}],
+  {source:paperSource,market:pick('默认 spot 现货。perp 是永续 1 倍做多',['spot','perp']),symbol,amount:num('每次买多少，美元。没说过就不填'),every:pick('周期',['hours','day','week','month']),hours:int('周期是 hours 时，每几小时一次'),weekday:int('周期是 week 时，1 到 7，1 是周一'),monthDay:int('周期是 month 时，1 到 31'),time:str('几点买，HH:mm，本机时区'),times:int('买几次，默认 12'),until:str('截止日期 YYYY-MM-DD。和次数只填一个'),maxPrice:num('高于这个价就跳过这次'),stopLossPrice:stop.stopLossPrice,stopLossPct:stop.stopLossPct}],
  ['draft_grid','起草网格：在价格区间内跌一格买、涨一格卖。用户没说区间时，先用 market_candles 查日线，按近期高低点和 ATR14 建议，并在 reason 写依据。单边行情不适合网格，要说明。',
   {source:paperSource,market:draftMarket,symbol,lower:num('区间下限'),upper:num('区间上限'),amount:num('本金，美元。没说过就不填'),grids:int('格数，2 到 200，默认 20'),direction:pick('只用于永续，默认 neutral',['neutral','long','short']),leverage,spacing:pick('arithmetic 等差（默认），geometric 等比',['arithmetic','geometric']),lowerStop:num('跌破就止损的价格'),upperStop:num('涨破就止损的价格，只用于永续'),takeProfitAmount:num('累计赚到多少美元就结束'),expiresAt,reason}],
  ['draft_dca','起草补仓：先买一笔，价格每往不利方向走一段就加一次，回到均价上方止盈。用户说“越跌越买”“跌 3% 加一次”时用。按日期买用 draft_recurring。',

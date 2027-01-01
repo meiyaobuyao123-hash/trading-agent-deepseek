@@ -344,6 +344,15 @@ impl Execution {
                 let _ = self.desktop(platform, "unsaved", Value::Null);
             }
             self.0.lock().unwrap().process.stdin.take();
+            let finish = std::time::Instant::now();
+            while !job.is_finished() && finish.elapsed() < Duration::from_millis(400) {
+                thread::sleep(Duration::from_millis(10));
+            }
+            if job.is_finished() {
+                if let Ok(Err(reason)) = job.join() {
+                    if reason.starts_with('T') { return Err(reason); }
+                }
+            }
             return Err("安全窗口已关闭或平台检查未通过，请核对凭证".into());
         }
         let result = job.join().map_err(|_| "请核对交易状态")??;
@@ -364,7 +373,7 @@ impl Execution {
         let body = &input["params"];
         let op = input["op"].as_str().ok_or("缺少操作")?;
         let platform = match body.get("platform") {
-            None if matches!(op, "manage" | "history" | "halt" | "resume") => "binance",
+            None if matches!(op, "manage" | "history" | "halt" | "resume" | "diagnostics") => "binance",
             Some(p) => *DEMO_PLATFORMS
                 .iter()
                 .find(|&&id| p == id)
@@ -397,21 +406,31 @@ impl Execution {
             })?;
             v.get("result")
                 .cloned()
-                .ok_or_else(|| "请核对最新草稿和止损".into())
+                .ok_or_else(|| match v["error"].as_str() {
+                    Some("合约下单前请确认止损价或止损比例") => "合约下单前请确认止损价或止损比例",
+                    Some("请重新确认合约止损") => "止损比例已变更，请先更新草稿",
+                    Some("请核对市场和方向") => "请核对草稿市场、开仓方向及版本",
+                    Some("请明确本金和保护价") => "请明确本金和保护价",
+                    _ => "草稿不可用，请重新核对市场、版本和止损",
+                }.to_owned())
         };
         let id = &body["draft"];
         let rev = &body["rev"];
         match op {
             "authorize" | "disable" => self.helper(platform, op),
             "limits" | "test" | "check" => self.desktop(platform, op, body["body"].clone()),
-            "confirm" | "manage" | "history" | "halt" | "resume" => {
+            "confirm" | "manage" | "history" | "halt" | "resume" | "diagnostics" => {
                 self.desktop(platform, op, body.clone())
             }
             "preview" | "submit" => {
                 if !id.as_str().is_some_and(|s| s.len() <= 64) || !rev.is_u64() {
                     return Err("无效草稿".into());
                 }
-                let draft = strategy(json!({"op":"tradeDraft","id":id,"rev":rev}))?;
+                let pct = &body["stopPct"];
+                if !pct.is_null() && !pct.as_f64().is_some_and(|n| n > 0. && n < 100.) {
+                    return Err("请输入有效的止损百分比".into());
+                }
+                let draft = strategy(json!({"op":"tradeDraft","id":id,"rev":rev,"stopPct":pct}))?;
                 if op == "preview" {
                     return self.desktop(platform, "preview", draft);
                 }
@@ -422,7 +441,7 @@ impl Execution {
                     json!({"hash":hash,"draft":id,"rev":rev}),
                 )?;
                 let intent =
-                    strategy(json!({"op":"issueTrade","id":id,"rev":rev,"proposal":proposal}))?;
+                    strategy(json!({"op":"issueTrade","id":id,"rev":rev,"proposal":proposal,"stopPct":pct}))?;
                 self.desktop(platform, "execute", json!({"hash":hash,"intent":intent}))
             }
             _ => Err("不支持此操作".into()),
