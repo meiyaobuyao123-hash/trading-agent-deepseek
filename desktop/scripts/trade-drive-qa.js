@@ -3,6 +3,7 @@
  const name=venue==='binance'?'币安':venue==='hyperliquid'?'Hyperliquid':'OKX'
  const selected='#pref-交易 main[data-trade-platform="'+venue+'"]'
  const spot=/*QA_SPOT*/false
+ const funds=/*QA_FUNDS*/false
  const local=spot&&venue==='hyperliquid'
  const all=(q)=>Array.from(document.querySelectorAll(q)).filter(e=>e.getClientRects().length)
  const get=(s,scope='')=>all(scope+' button').find(x=>!x.disabled&&[x.textContent.trim(),x.getAttribute('aria-label')].includes(s))
@@ -35,7 +36,7 @@
     27:'已经持仓，按 2% 回撤移动止损',
     28:'条件开多，ETH 价格高于 2400，金额 40，最多 3 次，止损 2300'
    }
-   const text=programs[action]?'模拟验收'+action+' '+name+' ETH 永续，1 倍，'+programs[action]+(venue==='hyperliquid'?' USDC':' USDT'):'模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
+   const text=funds?'模拟验收'+action+(action===20?' 申购 000001 共15元':' 赎回 000001 共15份'):programs[action]?'模拟验收'+action+' '+name+' ETH 永续，1 倍，'+programs[action]+(venue==='hyperliquid'?' USDC':' USDT'):'模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
    e.focus()
    if(e.nodeName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,text);e.dispatchEvent(new Event('input',{bubbles:true}))}
    else{document.execCommand('selectAll',false);document.execCommand('insertText',false,text)}
@@ -68,6 +69,17 @@
   finally{window.confirm=a;window.prompt=b}
  }
  const run=()=>{
+  if(funds&&action>=11&&action<=14){
+   const card=all('aside[aria-label="基金确认卡"]')[0]
+   if(action===14)return !card
+   if(!card)return false
+   if(action===13)return click('放弃草稿','aside[aria-label="基金确认卡"]')
+   const buy=action===11
+   const confirm=Array.from(card.querySelectorAll('button')).find(b=>b.textContent===(buy?'同意协议并申购':'确认赎回'))
+   return confirm?.disabled && card.querySelector('h3')?.textContent===(buy?'申购 000001':'赎回 000001')
+    &&card.querySelector('dd')?.textContent===(buy?'15 人民币元':'15 份')
+    &&card.textContent.includes('完成代码复查后开放')&&card.textContent.includes('未提交')
+  }
   switch(action){
    case 1:return go('settings')
    case 2:return click('开通',selected)

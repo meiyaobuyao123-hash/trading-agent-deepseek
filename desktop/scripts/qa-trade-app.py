@@ -15,7 +15,17 @@ q,site=map(lambda s:Path(s).resolve(strict=True),sys.argv[1:3])
 assert re.fullmatch(r'/private/tmp/ma12\.[a-zA-Z0-9]{6}',str(q)) and (q/'.moneyagent-local-v2').is_file() and not q.stat().st_mode&0o077
 src=desktop/'target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app'
 ident='com.wenruiwei.tradingagent.deepseek.licensetest'
-assert plistlib.loads((src/'Contents/Info.plist').read_bytes())['CFBundleIdentifier']==ident
+funds=sys.argv[3:]==['--fund-cards']
+if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
+ # The regular target may already have been replaced by the personal build.
+ # Accept only a previously signed disposable trial under this QA root.
+ src=Path(os.environ['MA_TEST_ISOLATED_SEED']).resolve(strict=True)
+ assert src.parent.parent==q and src.parent.name.startswith('bundle-') and src.name=='MoneyAgent.app'
+ sp.run(['codesign','--verify',src],check=True)
+ assert (src/'Contents/Resources/runtime/trading/pinned/revision').read_text().strip()==sp.check_output(['git','rev-parse','installed/0.15.1'],cwd=core,text=True).strip()
+info=plistlib.loads((src/'Contents/Info.plist').read_bytes())
+assert info['CFBundleIdentifier']==ident
+if funds:assert info['CFBundleShortVersionString']=='0.15.1'
 for port in [41871,41872]:
  with socket.socket() as s:s.bind(('127.0.0.1',port))
 node=shutil.which('node')
@@ -60,6 +70,9 @@ with contextlib.ExitStack() as clean:
  for source,name in [('trade-drive-qa.js','qa-driver.js'),('trade-chat-qa.mjs','qa-chat.mjs')]:
   js=(desktop/'scripts'/source).read_text()
   assert js.count('/*QA_SPOT*/false')==1 and js.count('/*QA_VENUE*/"binance"')==1
+  if funds:
+   assert js.count('/*QA_FUNDS*/false')==1
+   js=js.replace('/*QA_FUNDS*/false','true')
   js=js.replace('/*QA_VENUE*/"binance"',json.dumps(venue))
   (app/'Resources'/name).write_text(js.replace('/*QA_SPOT*/false',json.dumps(spot)))
  binary=app/'MacOS/deepseek-harness-desktop'
@@ -77,10 +90,15 @@ with contextlib.ExitStack() as clean:
   mock={'api':mock['owner'][2:],'secret':'0'*48}
  assert set(mock)==({'api','secret','passphrase'} if okx else {'api','secret'}) and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in mock.values())
  if hl:mock['api']='0x'+mock['api']
- if '--programs' in sys.argv:
+ if '--programs' in sys.argv or funds:
   # Incremental test copy: same esbuild settings as scripts/build.mjs, no test defines.
   run(['node_modules/.bin/esbuild','integrations/public-broker.ts','--bundle','--format=esm','--platform=node','--target=node24','--outfile='+str(pin/'public-broker.mjs')],core)
  broker=pin/'trade-broker.mjs'
+ if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
+  # Rebuild the unmodified bundled broker in the disposable clone before binding a fresh server.
+  assert broker.resolve(strict=True).is_relative_to(trial) and broker.stat().st_nlink==1
+  run(['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--platform=node','--target=node24',
+       '--format=esm','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true'],core)
  assert b'127.0.0.1' not in broker.read_bytes()
  run(['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--platform=node','--target=node24',
       '--format=esm','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true',
@@ -197,6 +215,23 @@ with contextlib.ExitStack() as clean:
   b=next(x['when'] for x in ev if x.get('type')=='trigger' or not hl and x['method']=='POST' and x['path'].endswith('/order-algo' if okx else '/orderList/oco' if spot else '/algoOrder'))
   assert 0<=b-a<=5000
   log('PASS elapsed ms to venue stop',b-a)
+ if funds:
+  baseline=platform()['events']
+  start()
+  for action,check in [(20,11),(21,12)]:
+   if (rt/'mock-draft').exists():(rt/'mock-draft').rename(data/'first-fund-response')
+   step(10);time.sleep(.45);step(action);step(check)
+   quit();start();step(10);step(check);step(13);step(14)
+   import sqlite3
+   db=data/'strategy/paper.sqlite'
+   assert db.is_file() and not db.is_symlink() and db.resolve().is_relative_to(data)
+   with contextlib.closing(sqlite3.connect(db.as_uri()+'?mode=ro',uri=True)) as checkdb:
+    assert checkdb.execute("select count(*) from drafts where json_extract(value,'$.kind')='fund' and json_extract(value,'$.state')='已放弃'").fetchone()==(action-19,)
+    assert checkdb.execute('select count(*) from strategies').fetchone()==(0,)
+   assert not (data/'gate-helper').exists() and platform()['events']==baseline
+   log('PASS fund card, submit disabled, restart, discard, no trade-helper or venue calls',action)
+  quit()
+  sys.exit(0)
  if '--notice' in sys.argv:
   import sqlite3
   (data/'gate-notice').touch()
