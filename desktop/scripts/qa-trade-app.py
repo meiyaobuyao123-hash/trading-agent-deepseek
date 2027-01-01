@@ -86,7 +86,7 @@ with contextlib.ExitStack() as clean:
   js=js.replace('/*QA_VENUE*/"binance"',json.dumps(venue))
   (app/'Resources'/name).write_text(js.replace('/*QA_SPOT*/false',json.dumps(spot)))
  binary=app/'MacOS/deepseek-harness-desktop'
- if sys.argv[3:]==['--incremental']:
+ if '--incremental' in sys.argv:
   shutil.copy2(src.parents[2]/'deepseek-harness-desktop',binary)
  assert b'MA_ISOLATED_TRIAL' in binary.read_bytes() and b'runtime/gate-result' in binary.read_bytes() and b'qa-driver.js' in binary.read_bytes() and b'gateProgress' in (app/'Resources/qa-driver.js').read_bytes()
  runtime=app/'Resources/runtime'
@@ -366,6 +366,27 @@ with contextlib.ExitStack() as clean:
    with contextlib.closing(sqlite3.connect((data/'strategy/paper.sqlite').as_uri()+'?mode=ro',uri=True)) as db:
     return Decimal(db.execute("select json_extract(value,'$.paper.qty') from strategies where id='11111111-1111-4111-8111-111111110015'").fetchone()[0])
   wait(lambda:qty()!=0,'paper fill',40)
+  if '--quit-review' in sys.argv:
+   def cmdq():
+    swift=trial/'command-q.swift'
+    swift.write_text("""import Cocoa
+let pid = pid_t(CommandLine.arguments[1])!
+guard let app=NSRunningApplication(processIdentifier:pid),app.bundleIdentifier=="com.wenruiwei.tradingagent.deepseek.licensetest" else{exit(92)}
+for down in [true,false]{
+ let key=CGEvent(keyboardEventSource:nil,virtualKey:12,keyDown:down)!
+ key.flags = .maskCommand
+ key.postToPid(pid)
+}
+""")
+    run(['xcrun','swift',swift,str(proc.pid)])
+   step(1)
+   cmdq()
+   try:step(8)
+   finally:log('native exit attempt',read(rt/'exit-attempt'),proc.poll())
+   assert proc.poll() is None and qty()!=0
+   log('PASS Cmd-Q and background, paper open')
+   quit()
+   sys.exit(0)
   step(1)
   assert sale.stdin.write(b'next\n')==5 and stage('expired')==synthetic
   for n in (2,3,4,5):step(n)

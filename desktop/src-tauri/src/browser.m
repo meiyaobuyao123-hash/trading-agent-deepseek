@@ -151,3 +151,20 @@ void ma_observe_alerts(void) {
     }
 }
 #endif
+
+#import <objc/runtime.h>
+static bool (*review_quit)(void);
+static NSApplicationTerminateReply ma_should_quit(id object,SEL cmd,NSApplication *app) {
+    NSAppleEventDescriptor *event=NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+    DescType reason=[[event paramDescriptorForKeyword:kAEQuitReason] enumCodeValue];
+    if(reason==kAERestart||reason==kAEShutDown||reason==kAELogOut||reason==kAEReallyLogOut)
+        return NSTerminateNow;
+    return review_quit && review_quit()?NSTerminateCancel:NSTerminateNow;
+}
+void moneyagent_dock_review(bool (*callback)(void)) {
+    review_quit=callback;
+    // Add only the optional delegate method missing from tao. Never override one.
+    SEL sel=@selector(applicationShouldTerminate:);
+    if(NSApp.delegate && ![NSApp.delegate respondsToSelector:sel])
+        class_addMethod([NSApp.delegate class],sel,(IMP)ma_should_quit,"Q@:@");
+}

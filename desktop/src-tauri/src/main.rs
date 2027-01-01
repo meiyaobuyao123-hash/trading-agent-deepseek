@@ -416,6 +416,26 @@ fn supervise_markets(state:Arc<DesktopState>,resources:PathBuf){
 fn bounded_chat_restart(){
     assert_eq!([1,2,3,4,99].map(|i|retry_delay(i).as_secs()),[2,10,30,60,60]);
 }
+static QUIT_APP:std::sync::OnceLock<tauri::AppHandle>=std::sync::OnceLock::new();
+pub static WAITING_FOR_REVIEW:Mutex<Option<Instant>>=Mutex::new(None);
+fn review_exit(app:&tauri::AppHandle)->bool {
+    #[cfg(feature="license-qa")]
+    let _=fs::write(data_path(app).join("runtime/exit-attempt"),if trading::QUIT_REVIEW.load(Ordering::SeqCst){"ready"}else{"early"});
+    if !trading::QUIT_REVIEW.load(Ordering::SeqCst)&& !license::visible(&license::current()){return false}
+    let Some(view)=app.get_webview("shell") else{return false};
+    {
+        let mut waiting=WAITING_FOR_REVIEW.lock().unwrap();
+        if let Some(since)=*waiting {
+            // Only a second explicit request may bypass an unresponsive page.
+            return since.elapsed()<Duration::from_secs(10);
+        }
+        *waiting=Some(Instant::now());
+    }
+    portal::show(app);
+    view.eval("window.dispatchEvent(new Event('ma:quit-review'))").is_ok()
+}
+extern "C" fn dock_review()->bool { QUIT_APP.get().is_some_and(review_exit) }
+
 fn main() {
     #[cfg(feature="m1-test")]
     if let Err(reason) = test_isolation::prepare() {
@@ -487,6 +507,15 @@ fn main() {
                 .inner_size(1240.0,820.0).build()?;
             }
             let menu=tauri::menu::Menu::default(app.handle())?;
+            // In the pinned Tauri macOS app submenu the last item calls terminate: directly.
+            let items=menu.items()?;
+            let Some(tauri::menu::MenuItemKind::Submenu(first))=items.first() else{return Err("缺少应用菜单".into())};
+            let last=first.items()?.len().checked_sub(1).ok_or("缺少退出菜单")?;
+            first.remove_at(last)?;
+            first.append(&tauri::menu::MenuItem::with_id(app,"review-quit","退出 MoneyAgent",true,Some("CmdOrCtrl+Q"))?)?;
+            let _=QUIT_APP.set(app.handle().clone());
+            extern "C" { fn moneyagent_dock_review(callback:extern "C" fn()->bool); }
+            unsafe{moneyagent_dock_review(dock_review)}
             let submenu=tauri::menu::SubmenuBuilder::new(app,"页面")
                 .item(&tauri::menu::MenuItem::with_id(app,"page-agent","Agent",true,Some("CmdOrCtrl+1"))?)
                 .item(&tauri::menu::MenuItem::with_id(app,"page-exchanges","连接",true,Some("CmdOrCtrl+2"))?)
@@ -502,6 +531,7 @@ fn main() {
             #[cfg(feature="m1-test")]
             if portal_test::enabled(){portal_test::control(app.handle().clone());}
             app.on_menu_event(|app,event|{
+                if event.id().as_ref()=="review-quit" {if !review_exit(app){app.exit(0)}return}
                 if matches!(event.id().as_ref(),"openBrowser"|"openSafari"){
                     let _=app.state::<Arc<portal::Portal>>().local(event.id().as_ref());return
                 }
@@ -589,15 +619,7 @@ fn main() {
         if matches!(event,RunEvent::Reopen{..}){portal::show(handle);}
         // Only intercept a user quit with active local work. Programmatic exits have a code.
         if let RunEvent::ExitRequested {code:None,ref api,..}=event{
-            if trading::QUIT_REVIEW.load(Ordering::SeqCst) {
-                if let Some(view)=handle.get_webview("shell") {
-                    if view.eval("window.dispatchEvent(new Event('ma:quit-review'))").is_ok() {
-                        api.prevent_exit();
-                        portal::show(handle);
-                        return;
-                    }
-                }
-            }
+            if review_exit(handle){api.prevent_exit();return}
         }
         if matches!(event,RunEvent::ExitRequested{..}|RunEvent::Exit){if let Some(state)=handle.try_state::<Arc<DesktopState>>(){state.stopping.store(true,Ordering::SeqCst);
             if let Some(gateway)=handle.try_state::<Arc<portal::Portal>>(){gateway.stop();}

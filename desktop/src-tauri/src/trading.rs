@@ -188,7 +188,7 @@ pub fn shell_action(webview:Webview,action:String)->Result<(),String>{
     if webview.label()!="shell"{return Err("仅桌面窗口可操作".into())}
     let app=webview.app_handle();
     match action.as_str(){
-        "ready"=>QUIT_REVIEW.store(true,std::sync::atomic::Ordering::SeqCst),
+        "ready"=>{*crate::WAITING_FOR_REVIEW.lock().unwrap()=None;QUIT_REVIEW.store(true,std::sync::atomic::Ordering::SeqCst)},
         "exit" if QUIT_REVIEW.load(std::sync::atomic::Ordering::SeqCst)=>app.exit(0),
         "hide"=>webview.window().hide().map_err(|_|"未能隐藏窗口")?,
         "focus"=>{

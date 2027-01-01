@@ -92,6 +92,7 @@
  }
  const run=()=>{
   if(/*QA_EXPIRE*/false){
+   if(action===8)return click('留在后台','dialog.decision33[open]')
    const press=()=>{const button=all('#protect button').find(x=>x.textContent.includes('模拟平仓'));if(button)button.click();return !!button}
    if(action===1)return go('settings')
    if(action===2)return click('授权','.preferences74 .stn')
