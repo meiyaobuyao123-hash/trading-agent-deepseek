@@ -118,6 +118,7 @@ pub async fn trading(webview:Webview,request:Value)->Result<Value,String>{
                 std::fs::write(dir.join(if action=="gateProgress"{"runtime/gate-result"}else{"runtime/gate-status"}),n.to_string()).map_err(|_|"未记录步骤")?;
                 return Ok(Value::Null)
             }
+            if action=="sleepPreference"{return crate::execution::sleep_preference(&crate::data_path(&app),&request["hold"])}
             if action=="noticeMode"{return crate::notifications::preference(&request["mode"])}
             if request.as_object().is_some_and(|obj|obj.len()==1){
                 let state=app.state::<Arc<crate::DesktopState>>();

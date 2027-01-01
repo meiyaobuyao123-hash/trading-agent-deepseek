@@ -45,6 +45,7 @@ mount(request=>invoke('trading',{request}),{
     trade:(op:string,params?:unknown)=>invoke<any>('trading',{request:op==='status'?{portal:'tradeStatus'}:{portal:'desktopTrade',input:{op,params}}})
   }:{}),authorization:(op:string)=>invoke<any>('authorization',{op})}),
   onPage:page=>{void invokePortal(page==='events'?'viewRecords':'leaveRecords')},
+  sleepPreference:(hold?:boolean)=>invoke<boolean>("trading",{request:{portal:"sleepPreference",hold}}),
   noticeMode:(mode?:number)=>invoke<number>("trading",{request:{portal:"noticeMode",mode}}),
   testNotification:async()=>{await invokePortal('testNotification')},
   agentPane:loadingPane,

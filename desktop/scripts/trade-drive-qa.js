@@ -1,4 +1,5 @@
 ((action)=>{
+ const mockLive=/*QA_LIVE*/false
  const multi=/*QA_MULTI*/false
  const venues=['binance','okx','hyperliquid']
  const done=document.querySelectorAll('#pref-交易 main .dot15.on').length
@@ -129,21 +130,30 @@
    case 58:return all('#pref-关于 small').some(q=>q.textContent.includes('如未出现下载'))
    case 1:return go('settings')
    case 2:return click('开通',selected)
-   case 3:return all('dialog button').some(b=>b.disabled&&b.textContent.includes('复查后开放'))&&click('平台模拟','dialog')
+   case 3:return mockLive?click('实盘，使用真实资金','dialog'):all('dialog button').some(b=>b.disabled&&b.textContent.includes('复查后开放'))&&click('平台模拟','dialog')
    case 4:return click('打开系统安全窗口')
    case 5:return click('检查权限和账户模式')
    case 6:return click('保存限额')
-   case 7:return click('试挂最小限价单并撤销')
-   case 8:return msg.includes('平台模拟')&&click('确认下单')
+   case 7:return mockLive?click('查看实盘试单'):click('试挂最小限价单并撤销')
+   case 8:return msg.includes(mockLive?'实盘，使用真实资金':'平台模拟')&&click('确认下单')
    case 9:return !!get('管理',selected)
    case 10:return go('agent')
    case 11:
     if(get('平台模拟','.channel')?.getAttribute('aria-pressed')==='false'){click('平台模拟','.channel');return false}
+    if(mockLive){
+      if(all('dialog.decision33[open]').length){decision('切换至实盘');return false}
+      if(!all('.trade15-card .band15.live').length){click('切换至实盘','.trade15-card');return false}
+    }
     return msg.includes(name)&&!!get('确认下单','.trade15-card')
    case 12:if(multi&&!msg.includes(name))return false
-    if(multi&&get('确认下单','.trade15-card')&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端'))document.documentElement.dataset.openIndex=String(venues.indexOf(venue)+1)
-    return (!spot||msg.includes(local?'本机监控':'现货最新成交价触发'))&&msg.includes('平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认下单','.trade15-card')
-   case 13:return go('strategies')
+    if(multi&&get('确认下单','.trade15-card')&&msg.includes(mockLive?'实盘，使用真实资金':'平台模拟')&&msg.includes('止损')&&msg.includes('极端'))document.documentElement.dataset.openIndex=String(venues.indexOf(venue)+1)
+    return (!spot||msg.includes(local?'本机监控':'现货最新成交价触发'))&&msg.includes(mockLive?'实盘，使用真实资金':'平台模拟')&&msg.includes('止损')&&msg.includes('极端')&&click('确认下单','.trade15-card')
+   case 13:
+    if(!go('strategies'))return false
+    if(!mockLive)return true
+    if(all('dialog.decision33[open]').length){decision('切换至实盘');return false}
+    if(!all('#platform-orders .band15.live').length){click('实盘','.tc-segments');return false}
+    return true
    case 14:return active&&has('等待成交')&&decision('撤单')
    case 45:if(all('#pref-交易').length)return decision('删除平台模拟凭证',null,'#pref-交易');return cards[0]?.textContent.includes('被强平')&&cards[0].textContent.includes('已结束')
    case 46:if(all('#pref-交易').length)return click('继续开通',selected);return cards[0]?.textContent.includes('在平台上平仓')&&cards[0].textContent.includes('已结束')
@@ -160,7 +170,7 @@
    case 35:
     if(!all('#pref-交易').length){click('交易','.preferences74 .stn');return false}
     return click('管理',selected)
-   case 36:return decision('停用平台模拟',null,'#pref-交易')
+   case 36:return decision(mockLive?'停用实盘，使用真实资金':'停用平台模拟',null,'#pref-交易')
    case 48:return decision('停用全部交易',null,'#pref-交易')
    case 38:return active&&active.textContent.includes('已处理')&&decision('暂停策略')
    case 39:return has('已暂停')&&decision('继续策略')

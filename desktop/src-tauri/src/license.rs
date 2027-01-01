@@ -55,20 +55,33 @@ pub fn current()->Value{
 pub fn invoke(app:&AppHandle,op:&str,code:Option<String>)->Result<Value,String>{
  let _lock=CHECK.lock().map_err(|_|"授权核对被中断")?;
  if app.config().identifier!=env!("MONEYAGENT_BUNDLE"){return Err("此构建仅限独立测试标识".into())}
- let folder=crate::data_path(app).join("license");
+ let call=|v3:bool,op:&str,code:Option<&str>|->Result<Value,String>{
+ let folder=crate::data_path(app).join(if v3{"license-v3"}else{"license"});
  crate::private_directory(&folder).map_err(|_|"无法打开授权目录")?;
- let helper=app.path().resource_dir().map_err(|_|"资源目录不可用")?.join("runtime/license-helper");
+ let helper=app.path().resource_dir().map_err(|_|"资源目录不可用")?.join(if v3{"runtime/license-helper-v3"}else{"runtime/license-helper"});
  let mut p=Command::new(helper).arg(folder).env_clear().env("PATH","/usr/bin:/bin")
   .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_|"无法启动授权服务")?;
  let msg=serde_json::to_vec(&json!({"op":op,"code":code,"version":app.package_info().version.to_string()})).map_err(|_|"请求错误")?;
  if p.stdin.take().unwrap().write_all(&msg).is_err(){let _=p.wait();return Err("授权服务中断".into())}
  let output=p.wait_with_output().map_err(|_|"授权服务不可用")?;
- let mut t:Value=serde_json::from_slice(&output.stdout).map_err(|_|"无法核对授权，请检查本机服务")?;
+ let t:Value=serde_json::from_slice(&output.stdout).map_err(|_|"无法核对授权，请检查网络")?;
  if !output.status.success(){return Err(t["error"].as_str().unwrap_or("未能核对授权").into())}
+ Ok(t)
+ };
+ let public=app.config().identifier=="com.wenruiwei.tradingagent.deepseek";
+ let mut t=if public{
+  match call(true,op,code.as_deref()){
+   Ok(v) if op!="activate" && v["state"]=="UNACTIVATED" && v["recoverable"]!=true=>call(false,op,None)?,
+   // Only the production helper's explicit negative verdict can trigger the old service.
+   Err(e) if op=="activate"&&e=="授权码无效或已过期，请检查输入。"&&crate::data_path(app).join("license/pass.json").is_file()=>
+    call(false,op,code.as_deref()).map_err(|_|e)?,
+   result=>result?
+  }
+ }else{call(false,op,code.as_deref())?};
  if op=="status"&&t["state"]=="EXPIRED_WINDDOWN"{
   t["state"]=json!("CLOCK");t["verifyExpiry"]=json!(true);
  }
- if op!="updates"{
+ if !matches!(op,"updates"|"download"){
   *LAST.lock().unwrap()=Some((t.clone(),Instant::now()));
   if let Some(s)=app.try_state::<Arc<DesktopState>>(){
    if let Some(m)=s.public_market.lock().unwrap().as_mut(){m.entitlement(&t)}
@@ -85,7 +98,7 @@ pub fn storage_unavailable(){
  *LAST.lock().unwrap()=Some((t,Instant::now()));
 }
 pub fn display(t:Value)->Value{
- json!({"state":t["state"],"recoverable":t["recoverable"]==true,"activatedAt":t["activatedAt"],"deadline":t["deadline"],"online":t["online"],"versions":t["versions"],"notice":t["notice"],"offlineUntil":t["offlineUntil"]})
+ json!({"state":t["state"],"recoverable":t["recoverable"]==true,"activatedAt":t["activatedAt"],"deadline":t["deadline"],"online":t["online"],"versions":t["versions"],"releases":t["releases"],"downloaded":t["downloaded"],"notice":t["notice"],"offlineUntil":t["offlineUntil"]})
 }
 static INVITE: std::sync::Mutex<Option<String>>=std::sync::Mutex::new(None);
 fn activation_fragment(link:&str)->Option<&str>{
@@ -111,13 +124,15 @@ pub async fn authorization(webview:Webview,op:String,code:Option<String>)->Resul
  if webview.label()=="shell"&&op=="pendingActivation"{
   return Ok(json!(INVITE.lock().map_err(|_|"无法读取链接")?.take()))
  }
- if webview.label()=="shell"&&matches!(op.as_str(),"purchase"|"renew"|"recover"|"licenses"|"download"){
+ if webview.label()=="shell"&&matches!(op.as_str(),"purchase"|"renew"|"recover"|"licenses"|"download"|"terms"|"privacy"|"refund"|"risk"){
   let op=if op=="renew"{"purchase#renew"}else{op.as_str()};
-  Command::new("/usr/bin/open").arg(format!("http://127.0.0.1:41871/{op}")).spawn().map_err(|_|"请先打开本机体验服务")?;
+  Command::new("/usr/bin/open").arg(format!("https://aitrading1000.com/{op}")).spawn().map_err(|_|"无法打开默认浏览器")?;
   return Ok(display(current()))
  }
- if webview.label()!="shell"||!matches!(op.as_str(),"activate"|"status"|"check"|"updates")||code.as_ref().is_some_and(|s|s.len()>100){return Err("无效授权请求".into())}
+ if webview.label()!="shell"||!matches!(op.as_str(),"activate"|"status"|"check"|"updates"|"fetchUpdate")||code.as_ref().is_some_and(|s|s.len()>100){return Err("无效授权请求".into())}
  if op=="status"{return Ok(display(current()))}
+ if op=="fetchUpdate"&&(!matches!(current()["state"].as_str(),Some("ACTIVE"|"UNSAFE"))||!code.as_ref().is_some_and(|v|v.split('.').count()==3&&v.split('.').all(|x|x.parse::<u32>().is_ok()))){return Err("请先核对授权和目标版本".into())}
+ let op=if op=="fetchUpdate"{"download".to_string()}else{op};
  let app=webview.app_handle().clone();
  tauri::async_runtime::spawn_blocking(move||invoke(&app,&op,code).map(display)).await.map_err(|_|"授权服务中断".to_string())?
 }

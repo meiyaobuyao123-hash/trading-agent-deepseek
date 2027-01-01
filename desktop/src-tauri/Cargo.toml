@@ -1,6 +1,6 @@
 [package]
 name = "deepseek-harness-desktop"
-version = "0.15.5"
+version = "0.16.0"
 description = "DeepSeek Harness macOS 本地客户端"
 edition = "2021"
 rust-version = "1.90"

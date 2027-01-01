@@ -30,12 +30,12 @@ with tempfile.TemporaryDirectory(prefix='ma15-test-',dir='/private/tmp') as temp
  pub=json.loads((issuer/'testing-public.json').read_bytes())
  assert sorted(pub)==['main','next','update']
  def compile_helper(legacy):
-  ver='0.15.0' if legacy else '0.15.1'
+  ver=('0.15.5' if legacy else '0.16.0') if '--v42' in sys.argv else ('0.15.0' if legacy else '0.15.1')
   service='com.wenruiwei.tradingagent.deepseek.license-v2'
   pins=root/'Pins.swift'
   pins.write_text('let publicKeys:[String:String]=['+','.join(json.dumps(k)+':'+json.dumps(v) for k,v in pub.items())+']\nlet testService='+json.dumps(service)+'\n')
   swift=root/'License.swift'
-  swift.write_bytes(run(['git','show','installed/0.15.0:desktop/license/License.swift'],cwd=desktop) if legacy else (desktop/'license/License.swift').read_bytes())
+  swift.write_bytes(run(['git','show',f'installed/{ver}:desktop/license/License.swift'],cwd=desktop) if legacy else (desktop/'license/License.swift').read_bytes())
   exe=root/ver
   run(['xcrun','swiftc','-parse-as-library','-D','FIXTURE','-module-cache-path',desktop/'.build/clang',swift,pins,'-o',exe])
   names=run(['/usr/bin/nm','-u',exe])

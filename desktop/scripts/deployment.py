@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = json.loads((ROOT / 'src-tauri/tauri.conf.json').read_bytes())
 IDENT = MANIFEST['identifier']
 VERSION = MANIFEST['version']
-SUPPORTED = ('0.4.1', '0.9.0', '0.10.0', '0.11.0', '0.14.0', '0.14.1', '0.15.0', '0.15.1', '0.15.2', '0.15.3', '0.15.4')
+SUPPORTED = ('0.4.1', '0.9.0', '0.10.0', '0.11.0', '0.14.0', '0.14.1', '0.15.0', '0.15.1', '0.15.2', '0.15.3', '0.15.4', '0.15.5', '0.16.0', '0.16.1', '0.17.0')
 APP = Path('/Applications/MoneyAgent.app')
 DATA = Path.home() / 'Library/Application Support' / IDENT
 
@@ -79,6 +79,53 @@ def move(src, dest):
     os.rename(src, dest)
 
 
+def keep_execution(data, target, saved):
+    # Orders can arrive between the backup and rollback. Carry the *entire*
+    # private execution directory forward, including nonces, WAL and orphan refs.
+    import sqlite3
+    sub = Path('trading/execution')
+    old, current, new = saved/sub, data/sub, target/sub
+    if not any(os.path.lexists(x) for x in (current, old)):
+        return
+    real_folder(current)
+    for path in (current, old):
+        if os.path.lexists(path):
+            real_folder(path)
+    previous = old/'trade.db'
+    latest = current/'trade.db'
+    require(not previous.exists() or latest.exists(), '当前账本缺失，禁止退回')
+    def counts(db):
+        if not os.path.lexists(db):
+            return [0]*3
+        entry = db.lstat()
+        require(stat.S_ISREG(entry.st_mode) and entry.st_nlink==1 and entry.st_uid==os.getuid(), '账本不是本人的独立文件')
+        # The read-only interface of the old reader; no private fields are selected.
+        conn = sqlite3.connect(db.as_uri()+'?mode=ro', uri=True, timeout=1)
+        try:
+            conn.execute('PRAGMA trusted_schema=OFF')
+            conn.execute('PRAGMA query_only=ON')
+            require(conn.execute('PRAGMA quick_check').fetchone()==('ok',), '交易账本检查失败')
+            result=[]
+            for table, cols in [('orders','id strategy stamp body'), ('fills','id cumulative qty cost fee at'), ('grants','id body stopped'), ('audit','seq at ref event'), ('prefs','id body'), ('daily','day bucket loss')]:
+                conn.execute('SELECT '+','.join(cols.split())+' FROM '+table+' LIMIT 0')
+                if table in ('orders','fills','grants'):
+                    result.append(conn.execute('SELECT count(*) FROM '+table).fetchone()[0])
+            return result
+        finally:
+            conn.close()
+    before, now = counts(previous), counts(latest)
+    require(all(b>=a for a,b in zip(before,now)), '账本记录减少，禁止退回，请到平台核对')
+    if os.path.lexists(new):
+        move(new, target.with_name(target.name+'.original-execution'))
+    new.parent.mkdir(mode=0o700,exist_ok=True)
+    real_folder(new.parent)
+    if inventory(current):
+        clone_verified(current,new)
+    else:
+        new.mkdir(mode=0o700)
+    require(counts(new/'trade.db')==now, '回退副本无法打开，禁止退回，请到平台核对')
+
+
 def restore(data, saved):
     real_folder(saved)
     require(saved.parent == data.parent and saved.name.startswith(data.name + '.backup-')
@@ -86,6 +133,8 @@ def restore(data, saved):
             '备份路径或权限不符')
     temp = saved.with_name(saved.name + '.restoring-' + uuid.uuid4().hex)
     clone_verified(saved, temp)
+    keep_execution(data, temp, saved)
+    expected=inventory(temp)
     kept = saved.with_name(saved.name + '.upgraded-' + uuid.uuid4().hex)
     move(data, kept)
     try:
@@ -93,7 +142,7 @@ def restore(data, saved):
     except BaseException:
         move(kept, data)
         raise
-    require(inventory(data) == inventory(saved), '恢复后数据校验失败，停止并保留现场')
+    require(inventory(data) == expected, '恢复后数据校验失败，停止并保留现场')
     print('升级后数据已另存', kept.name, flush=True)
     return kept
 

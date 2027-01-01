@@ -54,6 +54,9 @@ impl Router {
         state: Arc<crate::DesktopState>,
     ) {
         thread::spawn(move || {
+            let mut power=Power::default();
+            let mut before=Value::Null;
+            let mut sampled=std::time::SystemTime::now();
             let mut starts = std::collections::VecDeque::new();
             let mut last = Value::Null;
             let mut due = std::time::Instant::now();
@@ -70,6 +73,21 @@ impl Router {
                         if due.elapsed() >= Duration::from_secs(2)
                             && !inflight.swap(true, std::sync::atomic::Ordering::AcqRel)
                         {
+                            let gap=sampled.elapsed().unwrap_or_default().as_secs();
+                            sampled=std::time::SystemTime::now();
+                            let waking=gap>15;
+                            if waking {let _=worker.ask("wake",Value::Null);}
+                            if let Ok(now)=worker.ask("sleepStatus",Value::Null){
+                                power.set(now["hold"]==true && sleep_preference(&data,&Value::Null).unwrap_or(json!(true))==true);
+                                if waking && before["exposed"]==true {
+                                    let previous=before["fills"].as_array();
+                                    let events=now["fills"].as_array().into_iter().flatten().filter(|e|!previous.is_some_and(|p|p.contains(e)))
+                                        .map(|e|format!("{} 累计 {}",e["symbol"].as_str().unwrap_or("?"),e["qty"])).take(6).collect::<Vec<_>>();
+                                    let detail=if events.is_empty(){"暂未发现新增成交，请核对平台记录".into()}else{events.join("，")};
+                                    let _=crate::notifications::send(&format!("紧急：实盘，使用真实资金。运行间隔 {gap} 秒，已请求重新核对。{detail}"));
+                                }
+                                before=now;
+                            }
                             let scope = state.clone();
                             let flag = inflight.clone();
                             thread::spawn(move || {
@@ -102,24 +120,27 @@ impl Router {
     }
 }
 const DEMO_PLATFORMS: &[&str] = &["binance", "okx", "hyperliquid"];
-fn valid_summary(v: &Value, ready: &[&str]) -> bool {
-    let Some(rows) = v.as_array() else {
-        return false;
-    };
-    rows.len() == 5
-        && ["binance", "okx", "futu", "fund", "hyperliquid"]
-            .iter()
-            .all(|&name| {
-                rows.iter().any(|r| {
-                    let bound = ready.contains(&name);
-                    r["platform"] == name
-                        && r["environments"] == if bound { json!(["demo"]) } else { json!([]) }
-                        && (r["ready"] == json!([])
-                            || DEMO_PLATFORMS.contains(&name)
-                                && !bound
-                                && r["ready"] == json!(["demo"]))
-                })
-            })
+#[cfg(test)]
+fn valid_summary(v:&Value,ready:&[&str])->bool {
+    checked_summary(v,&ready.iter().map(|&name|(name,"demo")).collect::<Vec<_>>(),false)
+}
+fn checked_summary(v:&Value, ready:&[(&str,&str)], live:bool)->bool{
+    let Some(rows)=v.as_array() else{return false};
+    rows.len()==5 && ["binance","okx","futu","fund","hyperliquid"].iter().all(|&name|{
+        let Some(row)=rows.iter().find(|x| x["platform"]==name) else{return false};
+        let Some(obj)=row.as_object() else{return false};
+        if obj.keys().any(|k|!matches!(k.as_str(),"platform"|"ready"|"environments"|"phase"|"livePhase")) {return false}
+        let Some(active)=row["environments"].as_array() else{return false};
+        let Some(next)=row["ready"].as_array() else{return false};
+        if active.len()!=ready.iter().filter(|(p,_)|*p==name).count(){return false}
+        if active.iter().chain(next).any(|e|!(e=="demo"||live&&e=="live")||!DEMO_PLATFORMS.contains(&name)){return false}
+        [("demo","phase"),("live","livePhase")].iter().all(|&(e,k)|{
+            let bound=ready.contains(&(name,e));
+            active.iter().filter(|v| **v==e).count()==usize::from(bound)
+                && next.iter().filter(|v| **v==e).count()<=usize::from(!bound)
+                && obj.get(k).is_none_or(|p|!bound&&DEMO_PLATFORMS.contains(&name)&&(e=="demo"||live)&&matches!(p.as_str(),Some("verified"|"deleting")))
+        })
+    })
 }
 impl Execution {
     pub fn checked(resources: &Path, data: &Path) -> Result<Arc<Self>, String> {
@@ -130,20 +151,26 @@ impl Execution {
         if first != json!({"event":"ready","protocol":1}) {
             return Err("交易服务启动协议异常".into());
         }
+        let first_status=worker.summary("trade_status")?;
+        let live=first_status.as_array().is_some_and(|rows| rows.iter().any(|r|r["ready"].as_array().is_some_and(|a|a.iter().any(|e|e=="live"))));
+        if !checked_summary(&first_status,&[],live){return Err("环境清单异常".into());}
         let mut ready = Vec::new();
         for &platform in DEMO_PLATFORMS {
-            let phase = worker.desktop(platform, "binding", Value::Null)?;
+          for env in ["demo","live"] {
+            if env=="live"&&!live{continue}
+            let phase = worker.desktop(platform, env, "binding", Value::Null)?;
             if phase != "none" {
                 if !matches!(phase.as_str(), Some("ready" | "verified" | "deleting")) {
                     return Err("本机绑定记录异常".into());
                 }
-                worker.helper(platform, "load")?;
+                worker.helper(platform, env, "load")?;
                 if phase == "ready" {
-                    ready.push(platform)
+                    ready.push((platform,env))
                 }
             }
         }
-        if !valid_summary(&worker.summary("trade_status")?, &ready) {
+        }
+        if !checked_summary(&worker.summary("trade_status")?, &ready,live) {
             return Err("交易服务启动状态异常".into());
         }
         Ok(worker)
@@ -202,7 +229,7 @@ impl Execution {
                     if let Some(ch) = replies.lock().unwrap().remove(&id) {
                         let _ = ch.send(f);
                     }
-                } else if f["event"] == "notice" && f["ref"] != "trial" {
+                } else if f["event"] == "notice" && (f["ref"] != "trial" || f["message"].as_str().is_some_and(|m|m.starts_with("紧急"))) {
                     if let Some(t) = f["message"].as_str() {
                         let _ = alerts.send((
                             format!("order-{}", f["ref"].as_str().unwrap_or("")),
@@ -262,10 +289,15 @@ impl Execution {
     }
     // No renderer route. Only this native supervisor can request a scheduled decision.
     fn program_step(&self, state: &crate::DesktopState) -> Result<(), String> {
-        let offered = self.ask("programNext", Value::Null)?;
+        let mut visited=Vec::<String>::new();
+        loop {
+        let offered = self.ask("programNext", json!({"visited":visited}))?;
         if offered.is_null() || state.stopping.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(());
         }
+        let id=offered["tick"]["id"].as_str().ok_or("策略标识缺失")?.to_owned();
+        if visited.contains(&id)||visited.len()>=64{return Err("策略调度重复".into())}
+        visited.push(id);
         let input = json!({"op":"programTick","tick":offered["tick"]});
         let (seq, rx) = state.public_market.lock().unwrap().as_mut()
             .ok_or("策略服务启动中")?.decision(&input)?;
@@ -280,16 +312,16 @@ impl Execution {
                 self.ask("programSend", json!({"ref":offered["ref"],"move":intent}))?;
             }
         }
-        Ok(())
+        }
     }
     fn ticket(&self, t: &Value) -> Result<Value, String> {
         self.ask("ticket", t.clone())
     }
-    fn desktop(&self, platform: &str, op: &str, body: Value) -> Result<Value, String> {
-        self.ask("desktop", json!({"op":op,"body":body,"platform":platform}))
+    fn desktop(&self, platform: &str, env: &str, op: &str, body: Value) -> Result<Value, String> {
+        self.ask("desktop", json!({"op":op,"body":body,"platform":platform,"environment":env}))
     }
     // The native host owns only the write end of the secret pipe. Its read end is in Node.
-    fn helper(self: &Arc<Self>, platform: &'static str, op: &str) -> Result<Value, String> {
+    fn helper(self: &Arc<Self>, platform: &'static str, env: &'static str, op: &str) -> Result<Value, String> {
         let _guard = self.1.try_lock().map_err(|_| "凭证窗口已打开")?;
         let mut command = {
             let w = self.0.lock().map_err(|_| "交易服务不可用")?;
@@ -310,7 +342,7 @@ impl Execution {
             _ => return Err("不支持此操作".into()),
         };
         let mut child = command
-            .args([action, platform, "demo"])
+            .args([action, platform, env])
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -320,7 +352,7 @@ impl Execution {
         drop(command);
         let w = self.clone();
         let method = op.to_owned();
-        let job = thread::spawn(move || w.desktop(platform, &method, Value::Null));
+        let job = thread::spawn(move || w.desktop(platform, env, &method, Value::Null));
         let start = std::time::Instant::now();
         let ok = loop {
             if let Ok(Some(s)) = child.try_wait() {
@@ -338,10 +370,10 @@ impl Execution {
             if op == "authorize"
                 && job.is_finished()
                 && self
-                    .desktop(platform, "binding", Value::Null)
+                    .desktop(platform, env, "binding", Value::Null)
                     .is_ok_and(|x| x == "verified")
             {
-                let _ = self.desktop(platform, "unsaved", Value::Null);
+                let _ = self.desktop(platform, env, "unsaved", Value::Null);
             }
             self.0.lock().unwrap().process.stdin.take();
             let finish = std::time::Instant::now();
@@ -357,7 +389,7 @@ impl Execution {
         }
         let result = job.join().map_err(|_| "请核对交易状态")??;
         if op == "disable" {
-            self.desktop(platform, "forgotten", Value::Null)?;
+            self.desktop(platform, env, "forgotten", Value::Null)?;
         }
         Ok(result)
     }
@@ -380,8 +412,17 @@ impl Execution {
                 .ok_or("平台尚未开放")?,
             _ => return Err("请选择交易平台".into()),
         };
-        if body.get("environment").is_some_and(|v| v != "demo") {
-            return Err("完成代码复查后开放".into());
+        let env=match body.get("environment"){
+            None=>"demo",
+            Some(v) if v=="demo"=>"demo",
+            Some(v) if v=="live"=>"live",
+            _=>return Err("未知交易环境".into())
+        };
+        if env=="live"&&op=="authorize"{
+            let rows=self.summary("trade_status")?;
+            if !rows.as_array().is_some_and(|a|a.iter().any(|r|r["platform"]==platform&&r["ready"].as_array().is_some_and(|e|e.iter().any(|v|v=="live")))){
+                return Err("该平台尚未开放实盘".into())
+            }
         }
         let t = crate::license::current();
         if op=="manage" && t["state"]!="ACTIVE" && !matches!(body["op"].as_str(),Some("cancel"|"stop"|"close"|"changeStop"|"pause"|"adopt")){
@@ -420,10 +461,10 @@ impl Execution {
         let id = &body["draft"];
         let rev = &body["rev"];
         match op {
-            "authorize" | "disable" => self.helper(platform, op),
-            "limits" | "test" | "check" => self.desktop(platform, op, body["body"].clone()),
+            "authorize" | "disable" => self.helper(platform, env, op),
+            "limits" | "test" | "check" => self.desktop(platform, env, op, body["body"].clone()),
             "confirm" | "manage" | "history" | "halt" | "resume" | "diagnostics" | "readCaps" | "setCaps" => {
-                self.desktop(platform, op, body.clone())
+                self.desktop(platform, env, op, body.clone())
             }
             "preview" | "submit" => {
                 if !id.as_str().is_some_and(|s| s.len() <= 64) || !rev.is_u64() {
@@ -435,17 +476,17 @@ impl Execution {
                 }
                 let draft = strategy(json!({"op":"tradeDraft","id":id,"rev":rev,"stopPct":pct}))?;
                 if op == "preview" {
-                    return self.desktop(platform, "preview", draft);
+                    return self.desktop(platform, env, "preview", draft);
                 }
                 let hash = &body["hash"];
                 let proposal = self.desktop(
-                    platform,
+                    platform, env,
                     "approve",
                     json!({"hash":hash,"draft":id,"rev":rev}),
                 )?;
                 let intent =
                     strategy(json!({"op":"issueTrade","id":id,"rev":rev,"proposal":proposal,"stopPct":pct}))?;
-                self.desktop(platform, "execute", json!({"hash":hash,"intent":intent}))
+                self.desktop(platform, env, "execute", json!({"hash":hash,"intent":intent}))
             }
             _ => Err("不支持此操作".into()),
         }
@@ -589,4 +630,44 @@ mod tests {
         assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH));
         fs::remove_dir_all(dir).unwrap();
     }
+}
+
+// Only prevent idle system sleep, never display sleep, lid close or forced sleep.
+#[derive(Default)]
+struct Power(u32);
+#[link(name="IOKit",kind="framework")]
+extern "C" {
+ fn IOPMAssertionCreateWithName(kind:*const std::ffi::c_void,level:u32,reason:*const std::ffi::c_void,id:*mut u32)->i32;
+ fn IOPMAssertionRelease(id:u32)->i32;
+}
+#[link(name="CoreFoundation",kind="framework")]
+extern "C" {
+ fn CFStringCreateWithCString(a:*const std::ffi::c_void,s:*const i8,encoding:u32)->*const std::ffi::c_void;
+ fn CFRelease(s:*const std::ffi::c_void);
+}
+impl Power{
+ fn set(&mut self,hold:bool){
+  unsafe {
+   if hold && self.0==0 {
+    let kind=CFStringCreateWithCString(std::ptr::null(),c"PreventUserIdleSystemSleep".as_ptr(),0x08000100);
+    let reason=CFStringCreateWithCString(std::ptr::null(),c"MoneyAgent strategy monitor".as_ptr(),0x08000100);
+    if !kind.is_null() && !reason.is_null() && IOPMAssertionCreateWithName(kind,255,reason,&mut self.0)!=0 {self.0=0}
+    if !kind.is_null(){CFRelease(kind)}
+    if !reason.is_null(){CFRelease(reason)}
+   }else if !hold && self.0!=0{IOPMAssertionRelease(self.0);self.0=0;}
+  }
+ }
+}
+impl Drop for Power{fn drop(&mut self){self.set(false)}}
+pub fn sleep_preference(data:&Path,value:&Value)->Result<Value,String>{
+ let path=data.join("trading/allow-idle-sleep");
+ if value.is_null(){return Ok(json!(!path.exists()))}
+ let hold=value.as_bool().ok_or("睡眠设置不正确")?;
+ if hold{
+   if let Err(e)=std::fs::remove_file(path){if e.kind()!=io::ErrorKind::NotFound{return Err("无法保存睡眠设置".into())}}
+ }else{
+   use std::os::unix::fs::OpenOptionsExt;
+   std::fs::OpenOptions::new().write(true).create(true).truncate(false).custom_flags(libc::O_NOFOLLOW).mode(0o600).open(path).map_err(|_|"无法保存睡眠设置")?;
+ }
+ Ok(json!(hold))
 }

@@ -2,12 +2,14 @@
 import contextlib, json, os, plistlib, re, select, shutil, socket, subprocess as sp, sys, tempfile, time, uuid
 from pathlib import Path
 from decimal import Decimal
+mock_live='--mock-live' in sys.argv
 matrix='--matrix' in sys.argv
 spot='--spot' in sys.argv
 okx='--okx' in sys.argv
 hl='--hyperliquid' in sys.argv
 local=hl and spot
 venue='hyperliquid' if hl else 'okx' if okx else 'binance'
+if mock_live and (matrix or spot):sys.exit(64)
 if not __debug__:sys.exit(64)
 os.umask(0o077)
 desktop=Path(__file__).resolve().parents[1]
@@ -26,7 +28,7 @@ if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
  assert (src/'Contents/Resources/runtime/trading/pinned/revision').read_text().strip()==sp.check_output(['git','rev-parse','installed/0.15.1'],cwd=core,text=True).strip()
 info=plistlib.loads((src/'Contents/Info.plist').read_bytes())
 assert info['CFBundleIdentifier']==ident
-assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.15.5')
+assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.16.0')
 for port in [41871,41872]:
  with socket.socket() as s:s.bind(('127.0.0.1',port))
 node=shutil.which('node')
@@ -40,7 +42,7 @@ def receive(p):
  return json.loads(p.stdout.readline())
 with contextlib.ExitStack() as clean:
  def serve(name):
-  p=sp.Popen([node,core/'scripts'/name],stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0,env={})
+  p=sp.Popen([node,core/'scripts'/name]+(['--simulate-production'] if mock_live else []),stdin=sp.PIPE,stdout=sp.PIPE,bufsize=0,env={})
   def stop():
    p.stdin.close()
    try:p.wait(timeout=5)
@@ -74,6 +76,9 @@ with contextlib.ExitStack() as clean:
  app=bundle/'Contents'
  for source,name in [('trade-drive-qa.js','qa-driver.js'),('trade-chat-qa.mjs','qa-chat.mjs')]:
   js=(desktop/'scripts'/source).read_text()
+  if mock_live and source=='trade-drive-qa.js':
+   assert js.count('/*QA_LIVE*/false')==1
+   js=js.replace('/*QA_LIVE*/false','true')
   assert not re.search(r'(?:window|globalThis)\s*\.\s*\w+\s*=(?!=)|\.prototype\.\w+\s*=(?!=)',js)
   assert js.count('/*QA_SPOT*/false')==1 and js.count('/*QA_VENUE*/"binance"')==1
   if '--expiry' in sys.argv and source=='trade-drive-qa.js':js=js.replace('/*QA_EXPIRE*/false','true')
@@ -95,6 +100,12 @@ with contextlib.ExitStack() as clean:
  assert b'00000000-0000-1000-8000-0123456789AB' in helper.read_bytes() and b'SIMULATE_WALL_MS' in helper.read_bytes()
  assert not any(b in run(['/usr/bin/nm','-u',helper]) for b in (b'SecItem',b'IORegistryEntryCreateCFProperty'))
  mock=platform('fixture')
+ if mock_live and venue=='binance':
+  # Only the disposable mock server's synthetic seed, never a live signing key.
+  import base64
+  assert set(mock)=={'api','seed'} and len(base64.b64decode(mock['seed'],validate=True))==32
+  mock_seed=mock.pop('seed')
+  mock['secret']='0'*48
  if hl:
   assert re.fullmatch(r'0x[0-9a-f]{40}',mock['owner'])
   mock={'api':mock['owner'][2:],'secret':'0'*48}
@@ -110,6 +121,7 @@ with contextlib.ExitStack() as clean:
  assert b'127.0.0.1' not in broker.read_bytes()
  run(['node_modules/.bin/esbuild','integrations/trade-broker.ts','--bundle','--platform=node','--target=node24',
       '--format=esm','--minify-syntax','--outfile='+str(broker),'--define:LIVE_TRADING=true',
+      '--define:ISOLATED_MAINNET_MOCK='+json.dumps(mock_live),
       '--define:LOCAL_BINANCE_FIXTURE="http://127.0.0.1:'+str(port)+'"'],core)
  assert ('127.0.0.1:'+str(port)).encode() in broker.read_bytes()
  if matrix:
@@ -168,6 +180,12 @@ with contextlib.ExitStack() as clean:
   assert text.count('input.stringValue=')==1
   text=text.replace('input.stringValue=', 'input.stringValue=venue=="hyperliquid" ? "'+address+'" : venue=="okx" ? (message.contains("口令") ? "'+demo['passphrase']+'" : message.contains("Secret") ? "'+demo['secret']+'" : "'+demo['api']+'") : ')
   text=text.replace('["binance.demo","parent-v1"]','["binance.demo","okx.demo","hyperliquid.demo","parent-v1"]')
+ if mock_live:
+  assert text.count(venue+'.demo')==1
+  text=text.replace(venue+'.demo',venue+'.live')
+  if venue=='binance':
+   assert text.count('let key=Curve25519.Signing.PrivateKey()')==1
+   text=text.replace('let key=Curve25519.Signing.PrivateKey()', 'guard let fixture=Data(base64Encoded:"'+mock_seed+'"),let key=try? Curve25519.Signing.PrivateKey(rawRepresentation:fixture) else{fail(67)}')
  swift=trial/'QA.swift'
  swift.write_text(text)
  exe=pin/'trade-helper'
@@ -242,7 +260,7 @@ with contextlib.ExitStack() as clean:
    if n==5 and read(data/'gate-helper').isnumeric():break
    time.sleep(.12)
   log('TIMEOUT',n,'helper',read(data/'gate-helper'),'last step',read(rt/'gate-result'),'view',read(rt/'gate-status'),'model',read(rt/'mock-draft'),'chat',read(rt/'chat-status'),'stages',read(rt/'qa-transport')[-60:],
-    'recent paths',[(e['method'],e['path']) for e in platform()['events'][-4:]])
+    'recent paths',[(e['method'],e['path'],e.get('type'),e.get('rate')) for e in platform()['events'][-7:]],'throttled',sum(e.get('rate')==429 for e in platform()['events']))
   raise AssertionError('gate '+str(n))
  def start():
   global proc
@@ -437,6 +455,35 @@ for down in [true,false]{
   wait(lambda:read(data/'gate-helper')=='forgotten','pending key removal')
   assert not platform()['trades']
   log('PASS deleted pending synthetic credential')
+  sys.exit(0)
+ if '--trial-crash' in sys.argv:
+  assert mock_live and not spot and not matrix and bundle.is_relative_to(q)
+  for n in range(1,8):step(n)
+  platform('fault',kind='crashAfterBuy')
+  cmd.write_text('8')
+  wait(lambda:platform()['positions'].get('ETHUSDT',0)>0,'trial entered',12)
+  assert proc.poll() is None
+  # Only the launched app and its own packaged Node children belong to this
+  # crash. Never signal an OS WebKit service, terminal or another process group.
+  import signal
+  children=sp.check_output(['/bin/ps','-ax','-o','pid=,ppid=,comm='],text=True)
+  owned=[]
+  for line in children.splitlines():
+   fields=line.strip().split(None,2)
+   if len(fields)!=3 or int(fields[1])!=proc.pid:continue
+   name=Path(fields[2])
+   if name.name=='node' and name.resolve()==(runtime/'node/bin/node').resolve():owned.append(int(fields[0]))
+  assert proc.poll() is None
+  for pid in owned:
+   if sp.run(['/bin/ps','-p',str(pid),'-o','ppid='],capture_output=True,text=True).stdout.strip()==str(proc.pid):
+    with contextlib.suppress(ProcessLookupError):os.kill(pid,signal.SIGKILL)
+  proc.kill();proc.wait(timeout=5)
+  assert platform()['positions'].get('ETHUSDT',0)>0
+  start()
+  wait(lambda:flat() and not platform()['protected'] and not platform()['open'],'recovered trial',30)
+  assert read(data/'gate-helper')=='load'
+  log('PASS mock-live trial crash and independent restart recovery',venue)
+  quit()
   sys.exit(0)
  for n in range(1,10):step(n)
  assert read(data/'gate-helper')=='saved'

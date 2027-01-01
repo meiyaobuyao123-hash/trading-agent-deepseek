@@ -9,7 +9,7 @@ assert app.is_dir() and not app.is_symlink()
 import plistlib
 info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
 cfg=__import__('json').loads((desktop/'src-tauri/tauri.conf.json').read_bytes())
-assert info['CFBundleShortVersionString']==cfg['version'] and cfg['version'] in ('0.15.0','0.15.1','0.15.2','0.15.3','0.15.4','0.15.5')
+assert info['CFBundleShortVersionString']==cfg['version'] and cfg['version'] in ('0.15.0','0.15.1','0.15.2','0.15.3','0.15.4','0.15.5','0.16.0','0.16.1','0.17.0','0.17.1')
 assert info['CFBundleIdentifier']=='com.wenruiwei.tradingagent.deepseek'
 pinned=app/'Contents/Resources/runtime/trading/pinned'
 personal=(pinned/'trade-broker.mjs').read_bytes()
