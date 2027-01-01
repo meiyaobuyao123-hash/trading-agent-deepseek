@@ -186,6 +186,14 @@ with contextlib.ExitStack() as clean:
   if venue=='binance':
    assert text.count('let key=Curve25519.Signing.PrivateKey()')==1
    text=text.replace('let key=Curve25519.Signing.PrivateKey()', 'guard let fixture=Data(base64Encoded:"'+mock_seed+'"),let key=try? Curve25519.Signing.PrivateKey(rawRepresentation:fixture) else{fail(67)}')
+ if hl:
+  # Generate two single-use test seeds in memory for the two simulated wallet enrollments.
+  import base64
+  qa_seeds=[base64.b64encode(os.urandom(32)).decode() for _ in range(2)]
+  qa_round=data/'fixture-second'
+  needle='guard bytes.withUnsafeMutableBytes({SecRandomCopyBytes(kSecRandomDefault,32,$0.baseAddress!)})==errSecSuccess else {fail(70)}'
+  assert text.count(needle)==1
+  text=text.replace(needle,'bytes=Data(base64Encoded:FileManager.default.fileExists(atPath:"'+str(qa_round)+'") ? "'+qa_seeds[1]+'" : "'+qa_seeds[0]+'")!')
  swift=trial/'QA.swift'
  swift.write_text(text)
  exe=pin/'trade-helper'
@@ -262,6 +270,25 @@ with contextlib.ExitStack() as clean:
   log('TIMEOUT',n,'helper',read(data/'gate-helper'),'last step',read(rt/'gate-result'),'view',read(rt/'gate-status'),'model',read(rt/'mock-draft'),'chat',read(rt/'chat-status'),'stages',read(rt/'qa-transport')[-60:],
     'recent paths',[(e['method'],e['path'],e.get('type'),e.get('rate')) for e in platform()['events'][-7:]],'throttled',sum(e.get('rate')==429 for e in platform()['events']))
   raise AssertionError('gate '+str(n))
+ def verify_test_store():
+  # Test directories only. Scan the synthetic broker databases AND logs after quitting.
+  assert data.parent==q and data.name.startswith('run-') and data.resolve()==data
+  values=[v.encode() for k,v in mock.items() if not hl and len(set(v))>1]
+  if hl:values.extend(v.encode() for v in qa_seeds)
+  if mock_live and venue=='binance':values.append(mock_seed.encode())
+  checked=0
+  for path in data.rglob('*'):
+   if not path.is_file() or path.is_symlink():continue
+   assert data in path.resolve().parents
+   if path.suffix not in ('.db','.log','.jsonl','.sqlite','.sqlite-wal','.sqlite-shm','.json','.txt') and 'logs' not in path.parts:continue
+   checked+=1
+   with path.open('rb') as f:
+    prev=b''
+    while part:=f.read(131072):
+     assert not any(s in prev+part for s in values),'synthetic secret in test storage'
+     prev=part[-128:]
+  assert checked>0
+  log('PASS storage leak scan',checked,'files,',len(values),'synthetic markers')
  def start():
   global proc
   cmd.write_text('0')
@@ -279,6 +306,7 @@ with contextlib.ExitStack() as clean:
   try:assert proc.wait(timeout=18)==0
   except sp.TimeoutExpired:
    proc.terminate();proc.wait(timeout=5);raise
+  verify_test_store()
  def step(n):
   cmd.write_text(str(n))
   if n in range(20,30):wait(lambda:read(rt/'mock-draft')=='draft',n,30)
@@ -588,7 +616,9 @@ for down in [true,false]{
  step(1);step(35);step(36);step(37)
  wait(lambda:read(data/'gate-helper')=='forgotten','key removal')
  log('PASS terminal state, no duplicate, credential removed')
- if hl:assert platform('rotateTestWallet')['rotated']
+ if hl:
+  qa_round.touch(exist_ok=False)
+  assert platform('rotateTestWallet')['rotated']
  for n in range(2,10):step(n)
  if hl:assert platform('walletRotated')['changed']
  step(48);step(37)

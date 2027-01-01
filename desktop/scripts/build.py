@@ -183,7 +183,9 @@ def main():
     shutil.copy2(ROOT/'assets/MoneyAgent.icns', BUILD/'icons/icon.icns')
     shutil.copy2(ROOT/'assets/icon_32x32.png', BUILD/'icons/32x32.png')
     if arguments.license_qa:env.update(LIVE_TRADING='1')
-    if arguments.personal:env.update(MA_PERSONAL_BUILD='1',LIVE_TRADING='1')
+    if arguments.personal:
+        # Compiler locations (including Cargo dependencies) must not expose a local home directory.
+        env.update(MA_PERSONAL_BUILD='1', LIVE_TRADING='1', CARGO_ENCODED_RUSTFLAGS='--remap-path-prefix='+str(Path.home())+'=/build')
     importlib.import_module('stage_core').stage(ROOT,env,node,arguments.cached,personal=arguments.personal)
     parity(resources)
     subprocess.run(['python3','-B',ROOT/'scripts/prepare-license.py',*(['--personal'] if arguments.personal else []),*(['--qa'] if arguments.license_qa else [])],check=True)

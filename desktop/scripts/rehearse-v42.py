@@ -1,4 +1,4 @@
-"""Offline inventory and table-count rehearsal. No real app, helper or authenticated network."""
+"""Offline inventory and table-count rehearsal. No app launch or network. Optional license-only status via installed pinned helper."""
 import os, sys, tempfile, sqlite3, stat, subprocess as sp, contextlib, io, plistlib
 from pathlib import Path
 from deployment import APP, ROOT as root, VERSION, inventory, clone_verified, restore, backup
@@ -12,6 +12,17 @@ def bundle(base):
  return info['CFBundleIdentifier'], info['CFBundleShortVersionString']
 assert bundle(APP)==(IDENT,'0.15.5')
 assert bundle(new) in ((IDENT,VERSION),(IDENT+'.licensetest',VERSION))
+def active(p, version):
+ if '--license-status' not in sys.argv:return
+ import json
+ helper=APP/'Contents/Resources/runtime/license-helper'
+ assert helper.read_bytes()==(root/'.build/pinned-helpers/license-helper').read_bytes()
+ assert (p/'license').is_dir() and (p/'license').resolve()==p/'license'
+ # Only MoneyAgent itself handles its own lease. Never print the response.
+ r=sp.run([helper,p/'license'],input=json.dumps({'op':'status','version':version}).encode(),
+          env={'PATH':'/usr/bin:/bin'},stderr=sp.DEVNULL,stdout=sp.PIPE,timeout=10)
+ assert r.returncode==0 and json.loads(r.stdout).get('state')=='ACTIVE','license not ACTIVE'
+ print('PASS signed local authorization ACTIVE',version)
 def counts(p):
  db=p/'strategy/paper.sqlite'
  assert db.resolve(strict=True)==db and db.stat().st_nlink==1
@@ -52,12 +63,15 @@ with tempfile.TemporaryDirectory(prefix='ma-rehearsal-',dir='/private/tmp') as t
  assert not any(k==stat.S_IFLNK for k,_ in inventory(DATA).values())
  clone_verified(DATA,p)
  before=counts(p)
+ active(p,"0.15.5")
  with contextlib.redirect_stdout(io.StringIO()):saved=backup(p)
- def metadata(d):return {k:v for k,v in inventory(d).items() if k.split('/')[0] not in ('strategy','trading')}
+ def metadata(d):return {k:v for k,v in inventory(d).items() if k.split('/')[0] not in (('strategy','trading','license') if '--license-status' in sys.argv else ('strategy','trading'))}
  stable=metadata(p)
  offline_init(p)
  after=counts(p)
+ active(p,VERSION)
  assert all(after.get(k)==v for k,v in before.items()) and metadata(p)==stable
  with contextlib.redirect_stdout(io.StringIO()):kept=restore(p,saved)
  assert counts(p)==before and metadata(p)==stable and kept.is_dir()
- print('PASS offline snapshot, unchanged inventory, strategy table counts, restore; no identity assertion')
+ active(p,'0.15.5')
+ print('PASS offline snapshot, unchanged inventory, strategy table counts, restore')

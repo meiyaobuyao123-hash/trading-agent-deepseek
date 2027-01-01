@@ -37,13 +37,23 @@ receivers={
  core/'packages/core/test/protocol15.ts':{b'/fapi/v1/order',b'/api/v3/order/test'},
  core/'scripts/binance-demo.mjs':{b'/fapi/v1/order',b'/fapi/v1/order/test'}
 }
+def may_match(b):
+ # Necessary literal prefixes only. Every potential hit is checked with the full expression.
+ return (b'sk-' in b or b'gh' in b or b'AKIA' in b or b'-----BEGIN' in b or
+     any(w in b.lower() for w in (b'api',b'secret',b'access')))
+home_markers=(str(Path.home()).encode(),str(Path.home()).encode("utf-16-le"))
+owner=Path.home().name.encode()
 seen=0; own=0;issues=[]
 for file in app.rglob('*'):
  if file.is_symlink() or not file.is_file():continue
  seen+=1
  if file.name in names:issues.append(('name',file))
  data=file.read_bytes()
- for match in codes.finditer(data):
+ if any(b in data for b in home_markers):issues.append(('home path',file))
+ # Account for a username coinciding with a reverse-DNS component in the mandated app identifier.
+ if owner in data and owner in data.replace(b'com.'+owner+b'.tradingagent', b'').replace(b'com.'+owner+b'.moneyagent',b''):
+  issues.append(('owner',file))
+ for match in (codes.finditer(data) if may_match(data) else ()):
   # These pinned upstream declaration comments contain an AWS example identifier.
   docs={
    'AssumeRoleCommand.d.ts':'774d4ad9be9ac63139ad5c27b6a44d6d3bc4c576a1c93cc611a52dff9bdcc98a',
