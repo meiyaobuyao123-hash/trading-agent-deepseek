@@ -85,7 +85,8 @@ export async function watch({launch,probe,restore,timeout=120000}){
 // Only completed private updater snapshots belong to this retention policy.
 export function archiveOlder(parent,trash){
  const snapshots=fs.readdirSync(parent).flatMap(name=>{
-  if(!/^com\.wenruiwei\.tradingagent\.deepseek\.update-\d{13}-\d+$/.test(name))return []
+  const prefix=id+'.update-'
+  if(!name.startsWith(prefix)||!/^\d{13}-\d+$/.test(name.slice(prefix.length)))return []
   const dir=path.join(parent,name)
   try{
    owned(dir)

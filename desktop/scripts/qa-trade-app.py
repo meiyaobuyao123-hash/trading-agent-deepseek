@@ -600,7 +600,30 @@ for down in [true,false]{
     return Decimal(str(st['positions']['ETHUSDT']))
    def verify():
     st=platform()
-    if actual() and not local:assert st['protected'], '缺少平台保护'
+    if spot and not local:
+     # 损-1、损-2：现货先撤后挂。计时从平台收到成交或撤保护请求起，不能从 UI 轮询起算。
+     events=st['events'][startidx:]
+     changes=[e['when'] for e in events if
+       (e['method']=='POST' and e['path'].endswith('/trade/order') and e.get('spot')) or
+       (e['method']=='POST' and e['path'].endswith('/trade/cancel-algos')) or
+       (e['path']=='/api/v3/order' and (e['method']=='DELETE' or e['method']=='POST' and e.get('type')=='LIMIT'))]
+     assert changes,'未观察到现货成交请求'
+     begin=changes[-1]
+     while True:
+      own=st['positions']['ETHUSDT']
+      size=sum(Decimal(str(q)) for q in st['protected'])
+      elapsed=int(time.time()*1000)-begin
+      assert elapsed>=0
+      if own>0 and st['protected'] and 0<=own-size<Decimal('0.00001'):
+       placed=[e['when'] for e in st['events'][startidx:] if e['method']=='POST' and
+        (e['path'].endswith('/trade/order-algo') or e['path']=='/api/v3/order' and str(e.get('type')).startswith('STOP_LOSS'))]
+       assert placed and 0<=placed[-1]-begin<=5000,'现货止损超时'
+       log('PASS spot protection quantity and latency ms',placed[-1]-begin)
+       break
+      assert elapsed<5000,'缺少足额平台保护'
+      time.sleep(.03)
+      st=platform()
+    if st['positions']['ETHUSDT'] and not local:assert st['protected'], '缺少平台保护'
    startidx=draft(n)
    if n==29:platform(change,px=2425)
    wait(lambda:actual()>0,'本机触发首次成交',30)
