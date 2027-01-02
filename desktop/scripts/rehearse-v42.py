@@ -10,7 +10,7 @@ new=root/'target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app'
 def bundle(base):
  info=plistlib.loads((base/'Contents/Info.plist').read_bytes())
  return info['CFBundleIdentifier'], info['CFBundleShortVersionString']
-previous={'0.16.0':'0.15.5','0.16.1':'0.16.0','0.17.0':'0.16.1','0.17.1':'0.17.0','0.17.2':'0.17.0'}[VERSION]
+previous={'0.16.0':'0.15.5','0.16.1':'0.16.0','0.17.0':'0.16.1','0.17.1':'0.17.0','0.17.2':'0.17.0','0.18.0':'0.17.2','0.18.1':'0.18.0'}[VERSION]
 assert bundle(APP)==(IDENT,previous)
 origin=APP
 if '--from-archive' in sys.argv:

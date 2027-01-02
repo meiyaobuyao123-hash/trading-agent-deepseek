@@ -228,12 +228,22 @@ def main():
         if arguments.personal:
             extra=app/'Contents/Resources/runtime/license-helper-v3'
             if extra.read_bytes()!=(BUILD/'pinned-helpers/resume/license-helper-v3').read_bytes():sys.exit('新版助手摘要不符')
-            frozen_helpers.extend([extra,app/'Contents/Resources/runtime/trading/pinned/trade-helper'])
+            frozen_helpers.extend([runtime/'trading/pinned/renew-helper',extra,app/'Contents/Resources/runtime/trading/pinned/trade-helper'])
         before=[f.read_bytes() for f in frozen_helpers]
         run(['/usr/bin/codesign','--force','--sign','-',app],env)
         run(['/usr/bin/codesign','--verify',app],env)
         if any(f.read_bytes()!=b for f,b in zip(frozen_helpers,before)):
             raise SystemExit('签名改变了助手')
+    apple = None
+    if arguments.personal:
+        from apple_release import AppleRelease, select
+        identity = select()
+        if identity:
+            # Check pinned, immutable inputs above; sign the resulting copy inside-out.
+            apple = AppleRelease(identity)
+            apple.app(app)
+        else:
+            print('没有可用的 Apple Developer ID，保留本机签名。')
     if arguments.app_only:
         return
     output = ROOT / 'dist'
@@ -248,7 +258,13 @@ def main():
         shutil.rmtree(staging)
     staging.mkdir()
     run(['/bin/cp', '-a', '-c', app, staging / app.name], env)
-    run(['/usr/bin/hdiutil', 'create', '-volname', app_name, '-srcfolder', staging, '-format', 'UDZO', dmg], env)
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        candidate = Path(temp)/dmg.name
+        run(['/usr/bin/hdiutil', 'create', '-volname', app_name, '-srcfolder', staging, '-format', 'UDZO', candidate], env)
+        if apple:
+            apple.dmg(candidate)
+        os.link(candidate, dmg)
+
     print('应用：', app)
     print('磁盘映像：', dmg)
 

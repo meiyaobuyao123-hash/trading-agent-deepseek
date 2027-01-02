@@ -20,6 +20,8 @@ q,site=map(lambda s:Path(s).resolve(strict=True),sys.argv[1:3])
 assert re.fullmatch(r'/private/tmp/ma12\.[a-zA-Z0-9]{6}',str(q)) and (q/'.moneyagent-local-v2').is_file() and not q.stat().st_mode&0o077
 src=desktop/'target/aarch64-apple-darwin/release/bundle/macos/MoneyAgent.app'
 ident='com.wenruiwei.tradingagent.deepseek.licensetest'
+rotate='--test-renewal' in sys.argv
+if rotate: assert okx and mock_live and not (hl or matrix or spot or local_programs)
 funds=sys.argv[3:]==['--fund-cards']
 native_venues=sys.argv[3:]==['--native-venues']
 if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
@@ -31,7 +33,7 @@ if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
  assert (src/'Contents/Resources/runtime/trading/pinned/revision').read_text().strip()==sp.check_output(['git','rev-parse','installed/0.15.1'],cwd=core,text=True).strip()
 info=plistlib.loads((src/'Contents/Info.plist').read_bytes())
 assert info['CFBundleIdentifier']==ident
-assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.17.2')
+assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.18.0')
 for port in [41871,41872]:
  with socket.socket() as s:s.bind(('127.0.0.1',port))
 node=shutil.which('node')
@@ -93,6 +95,18 @@ with contextlib.ExitStack() as clean:
   if matrix:
    assert '/*QA_MULTI*/false' in js
    js=js.replace('/*QA_MULTI*/false','true')
+  if rotate and source=='trade-drive-qa.js':
+   anchor=" const run=()=>{"
+   assert js.count(anchor)==1
+   js=js.replace(anchor,anchor+"""
+  if(action===51)return decision('实盘，使用真实资金 · 更换 Key',null,selected)
+  if(action===52)return document.body.textContent.includes('已核对同一账户并更换凭证')
+  if(action===53)return document.body.textContent.includes('未能完成更换')&&!!get('管理',selected)
+  if(action===54){
+   if(!all('#pref-交易').length)click('交易','.preferences74 .stn')
+   return !!get('管理',selected)
+  }
+""")
   if funds or native_venues:
    assert js.count('/*QA_FUNDS*/false')==1
    js=js.replace('/*QA_FUNDS*/false','true')
@@ -247,6 +261,29 @@ with contextlib.ExitStack() as clean:
  exe=pin/'trade-helper'
  run(['xcrun','swiftc','-D','PERSONAL','-module-cache-path',desktop/'.build/clang',swift,'-o',exe])
  run(['codesign','--force','--sign','-',exe])
+ if rotate:
+  synthetic=platform('replacement')
+  assert set(synthetic)==set(mock) and synthetic!=mock and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in synthetic.values())
+  runtimehelper=(core/'native/renew-helper.swift').read_text()
+  service=ident+'.trade.renewal.qa.'+qa_id
+  runtimehelper=runtimehelper.replace('/Applications/MoneyAgent.app/Contents/',str(app).removeprefix('/private')+'/')
+  runtimehelper=runtimehelper.replace('let ident = "com.wenruiwei.tradingagent.deepseek"',f'let ident = "{ident}"').replace('ident+".trade.renewal"',f'"{service}"')
+  assert runtimehelper.count(service)==1 and '/Applications/MoneyAgent' not in runtimehelper
+  injected=text[text.index('if CommandLine.arguments =='):text.index('guard CommandLine.arguments.count == 4')]
+  injected=injected.replace(ident+'.trade.qa.'+qa_id,service).replace('"okx.live"','"okx.live.1","okx.live.2"')
+  assert service in injected and 'okx.live.1' in injected
+  runtimehelper=runtimehelper.replace("guard CommandLine.arguments.count == 5",injected+"guard CommandLine.arguments.count == 5")
+  prompt=text[text.index('    DispatchQueue.main.asyncAfter'):text.index('    guard alert.runModal()')]
+  for k in synthetic:prompt=prompt.replace(mock[k],synthetic[k])
+  assert all(v in prompt for v in synthetic.values())
+  prompt=prompt.replace('alert.buttons.last?.performClick(nil)','if FileManager.default.fileExists(atPath:"'+str(data)+'/cancel-renewal") { alert.buttons.first?.performClick(nil) } else { alert.buttons.last?.performClick(nil) }')
+  runtimehelper=runtimehelper.replace('    guard alert.runModal()',prompt+'    guard alert.runModal()')
+  renewed=pin/'renew-helper'
+  src2=trial/'RenewQA.swift'
+  src2.write_text(runtimehelper)
+  run(['xcrun','swiftc','-D','PERSONAL','-module-cache-path',desktop/'.build/clang',src2,'-o',renewed])
+  run(['codesign','--force','--sign','-',renewed])
+  clean.callback(run,[renewed,'cleanup-'+qa_id])
  run(['codesign','--force','--sign','-',bundle])
  run(['codesign','--verify',bundle])
  clean.callback(run,[exe,'cleanup-'+qa_id])
@@ -317,11 +354,21 @@ with contextlib.ExitStack() as clean:
    time.sleep(.12)
   log('TIMEOUT',n,'helper',read(data/'gate-helper'),'last step',read(rt/'gate-result'),'view',read(rt/'gate-status'),'model',read(rt/'mock-draft'),'chat',read(rt/'chat-status'),'stages',read(rt/'qa-transport')[-60:],
     'recent paths',[(e['method'],e['path'],e.get('type'),e.get('rate')) for e in platform()['events'][-7:]],'throttled',sum(e.get('rate')==429 for e in platform()['events']))
+  if local_programs:
+   import sqlite3
+   dbpath=data/'trading/execution/trade.db'
+   assert data.parent==q and data.name.startswith('run-') and data.resolve()==data
+   if dbpath.is_file() and dbpath.resolve()==dbpath:
+    with contextlib.closing(sqlite3.connect(dbpath.as_uri()+'?mode=ro',uri=True)) as conn:
+     log('Simulated ledger states',list(conn.execute("select json_extract(body,'$.intent.purpose'),json_extract(body,'$.state') from orders order by stamp desc limit 9")))
+     log('Simulated events',[r[0][:50] for r in conn.execute('select event from audit order by seq desc limit 8') if re.fullmatch('[a-zA-Z0-9 _.-]{1,60}',r[0])])
+   log('Mock state',actual(),len(platform()['protected']))
   raise AssertionError('gate '+str(n))
  def verify_test_store():
   # Test directories only. Scan the synthetic broker databases AND logs after quitting.
   assert data.parent==q and data.name.startswith('run-') and data.resolve()==data
   values=[v.encode() for k,v in mock.items() if not hl and len(set(v))>1]
+  if rotate:values.extend(v.encode() for v in synthetic.values())
   if native_venues:values.append(b'demo-fund')
   if hl:values.extend(v.encode() for v in qa_seeds)
   if mock_live and venue=='binance':values.append(mock_seed.encode())
@@ -590,6 +637,19 @@ for down in [true,false]{
  for n in range(1,10):step(n)
  assert read(data/'gate-helper')=='saved'
  assert platform()['positions']['ETHUSDT']==0
+ if rotate:
+  before=platform()['trades']
+  (data/'cancel-renewal').touch()
+  step(51);step(53)
+  (data/'cancel-renewal').rename(data/'cancel-tested')
+  step(51);step(52)
+  assert platform()['trades']==before
+  quit();start();step(1);step(54)
+  assert platform()['trades']==before
+  step(35);step(36);step(37)
+  quit()
+  log('PASS cancelled renewal, same-account replacement, restart, no trade replay, disable')
+  sys.exit(0)
  if local_programs:
   assert mock_live and not matrix and not funds
   for n in ([24] if spot else [24,29,25]):
@@ -635,6 +695,7 @@ for down in [true,false]{
    else:time.sleep(5)
    verify()
    high=actual()
+   log('Mock position',n,initial,high)
    platform(change,px=2495)
    if n!=25:wait(lambda:actual()<high,'价格上行后减仓',30)
    else:time.sleep(5)

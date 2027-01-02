@@ -55,6 +55,16 @@ def stage(root,env,node,cached,personal=False):
         if hashlib.sha256(helper.read_bytes()).hexdigest()!=TRADE_SHA:
             raise ValueError('交易助手指纹不一致')
         shutil.copy2(helper,out/'trade-helper')
+        renewal=repo/'.build/pinned/renew-helper'
+        if hashlib.sha256(renewal.read_bytes()).hexdigest()!='b306ea306b174610fe50665aebf3f1b2c346a8b4120ed8febdc0a077dd84daae':
+            raise ValueError('轮换助手身份无效')
+        copy=out/'renew-helper'
+        if copy.exists() and (copy.is_symlink() or copy.read_bytes()!=renewal.read_bytes()):
+            raise ValueError('轮换助手缓存异常')
+        if not copy.exists():shutil.copy2(renewal,copy)
+        copy.chmod(0o700)
+    elif (out/'renew-helper').exists():
+        raise ValueError('隔离构建不能混用个人轮换助手')
     for file in ['trade-broker.mjs','broker.mjs','provider-helper','NOTICE.txt','data-broker.mjs','catalog-worker.mjs','public-broker.mjs','ui.js','style.css']:
         src='data-personal.mjs' if file=='data-broker.mjs' and personal else file
         shutil.copy2(repo/'dist'/src,out/file)

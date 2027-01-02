@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 fn projection(input: &str) -> Option<(&'static str, Value)> {
+    if input == "trade_draft_status" {return Some(("draftMarkets",json!(null)));}
     if input == "trade_status" {
         return Some(("status", Value::Null));
     }
@@ -30,6 +31,7 @@ struct Worker {
     serial: u64,
     pending: Pending,
     helper: std::path::PathBuf,
+    unavailable_pipe: bool,
     forward: io::PipeWriter,
     decision: io::PipeReader,
 }
@@ -245,6 +247,7 @@ impl Execution {
                 Mutex::new(Worker {
                     process,
                     pending,
+                    unavailable_pipe: false,
                     forward,
                     decision,
                     serial: 0,
@@ -331,9 +334,14 @@ impl Execution {
     // The native host owns only the write end of the secret pipe. Its read end is in Node.
     fn helper(self: &Arc<Self>, platform: &'static str, env: &'static str, op: &str) -> Result<Value, String> {
         let _guard = self.1.try_lock().map_err(|_| "凭证窗口已打开")?;
+        if self.0.lock().unwrap().unavailable_pipe {
+            return Err("请重启客户端后再更换凭证，现有交易服务仍在运行".into());
+        }
+        let current = self.desktop(platform,env,"rotation",Value::Null)?.as_u64().filter(|v|*v<3).ok_or("无法确定凭证版本")?;
+        let slot = if op=="renew" {if current==1 {2} else {1}} else {current};
         let mut command = {
             let w = self.0.lock().map_err(|_| "交易服务不可用")?;
-            let mut c = Command::new(&w.helper);
+            let mut c=Command::new(if slot==0 {w.helper.clone()} else {w.helper.with_file_name("renew-helper")});
             crate::market::wire(
                 &mut c,
                 3,
@@ -344,13 +352,14 @@ impl Execution {
             c
         };
         let action = match op {
-            "authorize" => "create",
+            "authorize" | "renew" => "create",
             "disable" => "forget",
             "load" => "load",
             _ => return Err("不支持此操作".into()),
         };
+        command.args([action,platform,env]);
+        if slot>0 {command.arg(slot.to_string());}
         let mut child = command
-            .args([action, platform, env])
             .env_clear()
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -362,8 +371,10 @@ impl Execution {
         let method = op.to_owned();
         let job = thread::spawn(move || w.desktop(platform, env, &method, Value::Null));
         let start = std::time::Instant::now();
+        let mut exchange_status = None;
         let ok = loop {
             if let Ok(Some(s)) = child.try_wait() {
+                exchange_status=s.code();
                 break s.success();
             }
             if start.elapsed().as_secs() > 145 {
@@ -373,6 +384,30 @@ impl Execution {
             }
             thread::sleep(Duration::from_millis(60));
         };
+        if !ok && op=="renew" {
+            // Never tear down the live channel on a failed renewal. 81 = no bytes
+            // sent. 82 = helper consumed the response, including a rejection.
+            let preflight=exchange_status==Some(81);
+            let expected=if preflight {
+                self.0.lock().unwrap().forward.write_all(b"{\"cancelRenewal\":true}\n").is_ok()
+            } else { exchange_status==Some(82) };
+            let until=std::time::Instant::now()+Duration::from_secs(3);
+            while expected && !job.is_finished() && std::time::Instant::now()<until {
+                thread::sleep(Duration::from_millis(10));
+            }
+            let settled=if expected && job.is_finished() {
+                match job.join() {
+                    Ok(Ok(v)) if preflight => v["cancelled"]==true,
+                    Ok(_) if !preflight => self.desktop(platform,env,"cancelRenewal",Value::Null).is_ok(),
+                    _=>false,
+                }
+            } else {false};
+            if !settled {
+                self.0.lock().unwrap().unavailable_pipe=true;
+                return Err("更换未完成，原凭证继续生效。请重启后再更换".into())
+            }
+            return Err("未更换凭证。请核对账户、权限和安全窗口，原凭证仍有效".into())
+        }
         if !ok {
             // Abandon this generation. A stale decision must never reach another helper.
             if op == "authorize"
@@ -396,6 +431,9 @@ impl Execution {
             return Err("安全窗口已关闭或平台检查未通过，请核对凭证".into());
         }
         let result = job.join().map_err(|_| "请核对交易状态")??;
+        if op=="renew" {
+            return self.desktop(platform,env,"commitRenewal",Value::Null)
+        }
         if op == "disable" {
             self.desktop(platform, env, "forgotten", Value::Null)?;
         }
@@ -453,7 +491,7 @@ impl Execution {
             }
         }
         let t = crate::license::current();
-        if op=="manage" && t["state"]!="ACTIVE" && !matches!(body["op"].as_str(),Some("cancel"|"stop"|"close"|"changeStop"|"pause"|"adopt")){
+        if op=="manage" && t["state"]!="ACTIVE" && !matches!(body["op"].as_str(),Some("cancel"|"stop"|"close"|"reduce"|"changeStop"|"pause"|"adopt")){
             return Err("授权未生效，只能处理已有风险".into());
         }
         if !matches!(op, "disable" | "history" | "manage" | "halt") {
@@ -489,7 +527,7 @@ impl Execution {
         let id = &body["draft"];
         let rev = &body["rev"];
         match op {
-            "authorize" | "disable" => self.helper(platform, env, op),
+            "authorize" | "renew" | "disable" => self.helper(platform, env, op),
             "limits" | "test" | "check" => self.desktop(platform, env, op, body["body"].clone()),
             "confirm" | "manage" | "history" | "halt" | "resume" | "diagnostics" | "readCaps" | "setCaps" => {
                 self.desktop(platform, env, op, body.clone())
@@ -502,8 +540,12 @@ impl Execution {
                 if !pct.is_null() && !pct.as_f64().is_some_and(|n| n > 0. && n < 100.) {
                     return Err("请输入有效的止损百分比".into());
                 }
-                let draft = strategy(json!({"op":"tradeDraft","id":id,"rev":rev,"stopPct":pct}))?;
+                let mut draft = strategy(json!({"op":"tradeDraft","id":id,"rev":rev,"stopPct":pct}))?;
                 if op == "preview" {
+                    if let Some(selection)=body["selection"].as_str() {
+                        if draft["pct"].is_null() || selection.len()>64 {return Err("无效目标策略".into())}
+                        draft["selection"]=json!(selection)
+                    }
                     return self.desktop(platform, env, "preview", draft);
                 }
                 let hash = &body["hash"];

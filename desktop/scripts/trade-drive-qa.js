@@ -198,6 +198,12 @@
    const causes=['限额','不足','最低','止损','报价','行情','金额','超出','不支持','草稿','参数','确认','网格','超时','平台','重试','失败','交易','无效','拒绝']
    const cause=causes.findIndex(s=>note.includes(s))
    diagnose(!all('.trade15-card').length?6:msg.includes('止损')?7:!all('.trade15-card .band15.live').length?8:cause>=0?30+cause:note.trim()?50:51)
+ }else if([40,41,42].includes(action)){
+   const modal=all('dialog.decision33[open]')[0]
+   const pick=modal?.querySelector('[aria-pressed=true] b')?.textContent
+   diagnose(!selectedRow?34:!details?35:selectedRow.dataset.strategy!==details.dataset.current?36:
+    selectedRow.textContent.includes('已暂停')?37:selectedRow.textContent.includes('已停止')?38:
+    !active?39:!modal?get('停止','#platform-orders')?40:41:modal.querySelector('[data-decision=accept]')?.disabled?42:!pick?43:pick==='停止并保留持仓'?44:45)
  }else if(action>2)diagnose(all('.trade15 [role=alert]').length?9:10)
  if(run()){
   document.documentElement.dataset.gateDone=action
