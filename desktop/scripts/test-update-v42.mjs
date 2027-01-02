@@ -1,11 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtempSync,realpathSync,mkdirSync,readFileSync,writeFileSync,rmSync,appendFileSync} from 'node:fs'
+import {readdirSync,mkdtempSync,realpathSync,mkdirSync,readFileSync,writeFileSync,rmSync,appendFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {DatabaseSync} from 'node:sqlite'
 import {spawn} from 'node:child_process'
 import {createHash} from 'node:crypto'
-import {validateImage,watch,counters,restoreData} from '../license/install-update.mjs'
+import {archiveOlder,validateImage,watch,counters,restoreData} from '../license/install-update.mjs'
 function tmp(t){
  const dir=mkdtempSync(realpathSync(tmpdir())+'/ma17-')
  t.after(()=>rmSync(dir,{recursive:true,force:true}))
@@ -55,4 +55,17 @@ test('就绪超时先等子进程退出，恢复且仅一次',async()=>{
 test('健康检查通过，不触发恢复',async()=>{
  const ok=await watch({launch:()=>spawn(process.execPath,['-e','setTimeout(()=>{},600)'],{stdio:'ignore'}),probe:()=>true,restore:()=>assert.fail(),timeout:3000})
  assert.equal(ok,true)
+})
+
+test('只把已成功更新的第 4 份及之前的完整备份移入废纸篓，不碰其他目录',t=>{
+ const parent=tmp(t),trash=parent+'/trash'
+ mkdirSync(trash,{mode:0o700})
+ const names=Array.from({length:6},(_,i)=>'com.wenruiwei.tradingagent.deepseek.update-'+(1800000000000+i)+'-1')
+ for(const [i,n] of names.entries()){
+  for(const s of ['','/previous.app','/before'])mkdirSync(parent+'/'+n+s,{mode:0o700})
+  if(i!==0)writeFileSync(parent+'/'+n+'/accepted','ok')
+ }
+ archiveOlder(parent,trash)
+ assert.deepEqual(readdirSync(trash).sort(),names.slice(1,3))
+ assert.deepEqual(readdirSync(parent).sort(),[names[0],...names.slice(3),'trash'])
 })

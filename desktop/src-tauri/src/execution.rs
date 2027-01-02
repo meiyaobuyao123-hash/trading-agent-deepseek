@@ -299,18 +299,22 @@ impl Execution {
         if visited.contains(&id)||visited.len()>=64{return Err("策略调度重复".into())}
         visited.push(id);
         let input = json!({"op":"programTick","tick":offered["tick"]});
-        let (seq, rx) = state.public_market.lock().unwrap().as_mut()
-            .ok_or("策略服务启动中")?.decision(&input)?;
-        let reply = rx.recv_timeout(Duration::from_secs(3)).map_err(|_| {
-            if let Some(m) = state.public_market.lock().unwrap().as_ref() {
-                m.forget(seq)
-            }
-            "策略决策已过期".to_owned()
-        })?;
-        if let Some(intent) = reply.get("result") {
-            if !state.stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                self.ask("programSend", json!({"ref":offered["ref"],"move":intent}))?;
-            }
+        let decision = (|| -> Result<Value,String> {
+            let (seq,rx) = state.public_market.lock().unwrap().as_mut()
+                .ok_or("策略服务启动中")?.decision(&input)?;
+            let reply = rx.recv_timeout(Duration::from_secs(3)).map_err(|_| {
+                if let Some(m)=state.public_market.lock().unwrap().as_ref(){ m.forget(seq) }
+                "策略决策超时".to_owned()
+            })?;
+            reply.get("result").filter(|v|v.is_object()).cloned().ok_or_else(||
+                reply["error"].as_str().unwrap_or("决策服务未返回有效结果").to_owned())
+        })();
+        if !state.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+            let packet = match decision {
+                Ok(intent) => json!({"ref":offered["ref"],"move":intent}),
+                Err(reason) => json!({"ref":offered["ref"],"error":reason}),
+            };
+            self.ask("programSend",packet)?;
         }
         }
     }

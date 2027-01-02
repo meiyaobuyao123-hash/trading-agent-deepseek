@@ -227,7 +227,7 @@ def main():
         frozen_helpers=[app/'Contents/Resources/runtime'/f for f in ('license-helper','trading/pinned/provider-helper','trading/node_modules/@trading-agent/trading-core/dist/exchange-helper')]
         if arguments.personal:
             extra=app/'Contents/Resources/runtime/license-helper-v3'
-            if extra.read_bytes()!=(BUILD/'pinned-helpers/license-helper-v3').read_bytes():sys.exit('新版助手摘要不符')
+            if extra.read_bytes()!=(BUILD/'pinned-helpers/resume/license-helper-v3').read_bytes():sys.exit('新版助手摘要不符')
             frozen_helpers.extend([extra,app/'Contents/Resources/runtime/trading/pinned/trade-helper'])
         before=[f.read_bytes() for f in frozen_helpers]
         run(['/usr/bin/codesign','--force','--sign','-',app],env)

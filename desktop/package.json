@@ -10,6 +10,6 @@
     "@wdio/tauri-plugin": "1.5.1"
   },
   "dependencies": {
-    "@trading-agent/trading-core": "git+https://github.com/meiyaobuyao123-hash/trading-core.git#b385d19f14eb91f2e155d8dcc3d608216da8db80"
+    "@trading-agent/trading-core": "git+https://github.com/meiyaobuyao123-hash/trading-core.git#9692f6d9a728478bd13adcf929c7a59031b29e70"
   }
 }

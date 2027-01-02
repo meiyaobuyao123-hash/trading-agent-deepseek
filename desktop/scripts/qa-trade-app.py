@@ -9,7 +9,9 @@ okx='--okx' in sys.argv
 hl='--hyperliquid' in sys.argv
 local=hl and spot
 venue='hyperliquid' if hl else 'okx' if okx else 'binance'
-if mock_live and (matrix or spot):sys.exit(64)
+local_programs='--local-programs' in sys.argv
+if mock_live and (matrix or spot and not local_programs):sys.exit(64)
+if local_programs and not mock_live:sys.exit(64)
 if not __debug__:sys.exit(64)
 os.umask(0o077)
 desktop=Path(__file__).resolve().parents[1]
@@ -29,7 +31,7 @@ if funds and os.getenv('MA_TEST_ISOLATED_SEED'):
  assert (src/'Contents/Resources/runtime/trading/pinned/revision').read_text().strip()==sp.check_output(['git','rev-parse','installed/0.15.1'],cwd=core,text=True).strip()
 info=plistlib.loads((src/'Contents/Info.plist').read_bytes())
 assert info['CFBundleIdentifier']==ident
-assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.17.1')
+assert info['CFBundleShortVersionString']==('0.15.1' if funds and os.getenv('MA_TEST_ISOLATED_SEED') else '0.17.2')
 for port in [41871,41872]:
  with socket.socket() as s:s.bind(('127.0.0.1',port))
 node=shutil.which('node')
@@ -98,6 +100,12 @@ with contextlib.ExitStack() as clean:
   if native_venues and source=='trade-drive-qa.js':
    stockjs=(desktop/'scripts/qa-native-venues.js').read_text().replace('__PORT__',str(stock_port))
    js='((action)=>action>=20&&action<30?('+js+')(action):('+stockjs+')(action))'
+  if local_programs and source=='trade-drive-qa.js':
+   assert js.count('本金 300')==2 and js.count('10 格')==1
+   js=js.replace('本金 300','本金 90').replace('10 格','6 格')
+  if local_programs and source=='trade-chat-qa.mjs':
+   assert js.count('/*QA_LOCAL_RUN*/false')==1
+   js=js.replace('/*QA_LOCAL_RUN*/false','true')
   (app/'Resources'/name).write_text(js.replace('/*QA_SPOT*/false',json.dumps(spot)))
  binary=app/'MacOS/deepseek-harness-desktop'
  if '--incremental' in sys.argv:
@@ -121,7 +129,7 @@ with contextlib.ExitStack() as clean:
  assert set(mock)==({'api','secret','passphrase'} if okx else {'api','secret'}) and all(re.fullmatch(r'[0-9a-f]{40,80}',v) for v in mock.values())
  if hl:mock['api']='0x'+mock['api']
  # Keep the packaged paper and quote engine intact in every UI test.
- if okx or matrix:
+ if okx or matrix or local_programs:
   # Bind the external fixture in the isolated *copy* for pre-built QA apps.
   # Supply the same transport compiled into the next QA build. Keep broker bytes intact.
   import base64
@@ -582,6 +590,41 @@ for down in [true,false]{
  for n in range(1,10):step(n)
  assert read(data/'gate-helper')=='saved'
  assert platform()['positions']['ETHUSDT']==0
+ if local_programs:
+  assert mock_live and not matrix and not funds
+  for n in ([24] if spot else [24,29,25]):
+   change='price' if spot and hl else 'quote'
+   platform(change,px=2500)
+   def actual():
+    st=platform()
+    return Decimal(str(st['positions']['ETHUSDT']))
+   def verify():
+    st=platform()
+    if actual() and not local:assert st['protected'], '缺少平台保护'
+   startidx=draft(n)
+   if n==29:platform(change,px=2425)
+   wait(lambda:actual()>0,'本机触发首次成交',30)
+   step(13);step(15)
+   verify()
+   initial=actual()
+   platform(change,px=2410)
+   if n!=29:wait(lambda:actual()>initial,'价格下行后加仓',30)
+   else:time.sleep(5)
+   verify()
+   high=actual()
+   platform(change,px=2495)
+   if n!=25:wait(lambda:actual()<high,'价格上行后减仓',30)
+   else:time.sleep(5)
+   verify()
+   platform(change,px=2460)
+   wait(lambda:actual()>0,'停止前仍有持仓',25)
+   step(40);step(41);wait(flat,'平仓并清理',30);step(42)
+   wait(lambda:not platform()['protected'] and not platform()['open'],'无残单',25)
+   log('PASS mocked-live UI',venue,'spot' if spot else 'perp',n,'fill decline rebound stop close')
+  step(1);step(35);step(36);step(37)
+  wait(lambda:read(data/'gate-helper')=='forgotten','清理随机试验凭据')
+  quit()
+  sys.exit(0)
  if '--programs' in sys.argv:
   assert not spot
   for n in ([24,25] if '--ladders' in sys.argv else range(23,29)):

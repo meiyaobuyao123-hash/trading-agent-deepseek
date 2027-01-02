@@ -3,8 +3,9 @@ from pathlib import Path
 import json,hashlib,sys,subprocess,os,re,shutil,tempfile
 root=Path(__file__).resolve().parents[1]
 build=root/'.build'
-lock=root/'license/v3-lock.json'
-frozen=build/'pinned-helpers/license-helper-v3'
+lock=root/'license/v3-resume-lock.json'
+frozen=build/'pinned-helpers/resume/license-helper-v3'
+if '--freeze' in sys.argv:frozen.parent.mkdir(exist_ok=True)
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 keys=json.loads((root/'license/v3-public.json').read_text())
 if sorted(keys)!=['main','next','update'] or len(set(keys.values()))!=3 or any(not re.fullmatch(r'[\w-]{43}',v,re.ASCII) for v in keys.values()):sys.exit('签发公钥不正确')
@@ -26,7 +27,13 @@ s=s[:i]+'''   let selected=try releases.filter{($0["version"] as? String ?? "").
    result["releases"]=selected.map{$0.summary}
    if op=="download"{
     guard let wanted=action["code"] as? String, let choice=selected.first(where:{$0.version==wanted}) else{throw Failure.invalid}
-    try await choice.download(dir,key)
+    let lease=try parse(JSONEncoder().encode(record.envelope))
+    try await choice.download(dir,key) {
+     let (reply,_)=try await request("/api/updates",lease,key,trusted>0 ? trusted*1000 : nil)
+     guard let list=try JSONSerialization.jsonObject(with:reply) as? [Object],
+           let exact=list.first(where:{$0["version"] as? String==wanted}) else{throw Failure.invalid}
+     return try Update(exact,clientVersion)
+    }
     result["downloaded"]=choice.summary
    }
 '''+s[s.index('\n  }',i):]

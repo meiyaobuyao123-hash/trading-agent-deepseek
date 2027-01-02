@@ -320,7 +320,8 @@ impl Portal {
 pub fn valid_decision(input:&Value)->bool{
     let Some(obj)=input.as_object() else{return false};
     match input["op"].as_str(){
-        Some("planReview")=>obj.len()==3&&input["items"].as_array().is_some_and(|xs|xs.len()<=250&&xs.iter().all(|v|v["environment"]=="live"&&v.as_object().is_some_and(|o|o.keys().all(|k|matches!(k.as_str(),"environment"|"kind"|"id"|"symbol"|"currency"|"amount"|"incomplete"|"strategy")))))&&input["ignored"].as_array().is_some_and(|x|x.len()<=250),
+        Some("planManual")=>obj.len()==2&&input["values"].as_array().is_some_and(|xs|xs.len()==5&&xs.iter().all(|n|n.as_f64().is_some_and(|v|v.is_finite()&&v>=0.&&v<=1200.))),
+        Some("planReview")=>obj.len()==3&&input["items"].as_array().is_some_and(|xs|xs.len()<=250&&xs.iter().all(|v|v["environment"]=="live"&&v.as_object().is_some_and(|o|o.keys().all(|k|matches!(k.as_str(),"environment"|"kind"|"id"|"symbol"|"currency"|"amount"|"incomplete"|"strategy"|"rate")))))&&input["ignored"].as_array().is_some_and(|x|x.len()<=250),
         Some("planClass")=>obj.len()==3&&input["id"].is_string()&&input["category"].as_u64().is_some_and(|x|x<=2),
         Some("planHandled")=>obj.len()==2&&input["id"].is_string(),
         Some("planAccept"|"planDiscard")=>obj.len()==3&&input["approved"]==true&&input["id"].as_str().is_some_and(|s|s.len()==36),

@@ -46,10 +46,12 @@ function answer(input,init={}){
  const limit=text.includes('挂限价')
  const spot=/*QA_SPOT*/false
  const venue=/*QA_MULTI*/false?text.includes('Hyperliquid ETH')?'hyperliquid':text.includes('OKX ETH')?'okx':'binance':/*QA_VENUE*/"binance"
- const common={source:venue==='okx'?'okx':'hyperliquid',symbol:'ETH',market:'perp',executionPlatform:venue}
+ const common={source:venue==='okx'?'okx':'hyperliquid',symbol:'ETH',market:spot?'spot':'perp',executionPlatform:venue}
+ const localRun=/*QA_LOCAL_RUN*/false
  const programs={
+  29:['grid',{direction:'neutral',amount:localRun?90:300,lower:2400,upper:2600,grids:6,lowerStop:2300,upperStop:2700}],
   23:['recurring',{amount:35,stopLossPrice:2300,every:'hours',hours:2,times:4}],
-  24:['grid',{direction:'long',amount:300,lower:2400,upper:2600,grids:10,lowerStop:2300}],
+  24:['grid',{direction:'long',amount:localRun?90:300,lower:2400,upper:2600,grids:localRun?6:10,lowerStop:2300}],
   25:['dca',{direction:'long',firstAmount:35,stepPct:1,maxAdds:2,takeProfitPct:5,stopLossPrice:2300}],
   26:['order',{kind:'twap',action:'open_long',durationMinutes:5,amount:200,stopLossPrice:2300}],
   27:['order',{kind:'trailing',trailPct:2}],

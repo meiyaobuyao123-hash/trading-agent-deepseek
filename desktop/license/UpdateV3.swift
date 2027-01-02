@@ -27,7 +27,7 @@ struct Update {
   summary=row.filter{["version","security","notes","minOS","issued","size","sha"].contains($0.key)}
  }
  // 网址、设备签名、通行证不离开助手。URL 每轮重新获取，续下载按内容摘要定位。
- func download(_ dir:URL,_ key:Signing.PrivateKey)async throws {
+ func download(_ dir:URL,_ key:Signing.PrivateKey,renew:() async throws -> Update) async throws {
   let file=dir.appendingPathComponent(digest+".part")
   let fd=open(file.path,O_RDWR|O_CREAT|O_NOFOLLOW|O_CLOEXEC,0o600)
   guard fd>=0 else{throw Failure.storage}
@@ -40,7 +40,14 @@ struct Update {
   cfg.timeoutIntervalForRequest=20;cfg.timeoutIntervalForResource=100;cfg.urlCache=nil;cfg.httpShouldSetCookies=false
   let session=URLSession(configuration:cfg,delegate:NoRedirect(),delegateQueue:nil)
   defer {session.invalidateAndCancel()}
+  var grant=GrantWindow(url:url)
   while offset<size {
+   if grant.expiring {
+    let fresh=try await renew()
+    try require(fresh.version==version && fresh.digest==digest && fresh.size==size)
+    grant.replace(fresh.url)
+   }
+   let url=grant.url
    let end=min(size,offset+8*1024*1024)-1
    let nonce=UUID().uuidString,now=String(wallClock()),range="bytes=\(offset)-\(end)"
    let hash=sha(try json(["range":range]))
@@ -51,6 +58,7 @@ struct Update {
    req.setValue(nonce,forHTTPHeaderField:"X-Device-Nonce")
    req.setValue(b64(try key.signature(for:message)),forHTTPHeaderField:"X-Device-Signature")
    let (data,res)=try await session.data(for:req)
+   if let response=res as? HTTPURLResponse,grant.retry(status:response.statusCode,offset:offset){continue}
    guard let h=res as? HTTPURLResponse,h.statusCode==206,h.value(forHTTPHeaderField:"Content-Range")=="bytes \(offset)-\(end)/\(size)",data.count==end-offset+1 else {throw Failure.offline}
    try destination.write(contentsOf:data);offset+=data.count
   }
@@ -62,5 +70,25 @@ struct Update {
   }
   let complete=dir.appendingPathComponent(digest+".dmg")
   try require(rename(file.path,complete.path)==0)
+ }
+}
+
+struct GrantWindow {
+ var url:URL
+ var issued=ProcessInfo.processInfo.systemUptime
+ private var retryAt:Int?
+ private var expired=false
+ init(url:URL){self.url=url}
+ var expiring:Bool{expired || ProcessInfo.processInfo.systemUptime-issued>=525}
+ mutating func replace(_ next:URL){
+  url=next
+  expired=false
+  issued=ProcessInfo.processInfo.systemUptime
+ }
+ mutating func retry(status:Int,offset:Int)->Bool{
+  guard status==403 && retryAt != offset else{return false}
+  retryAt=offset
+  expired=true
+  return true
  }
 }

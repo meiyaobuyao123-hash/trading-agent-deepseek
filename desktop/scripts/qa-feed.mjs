@@ -48,10 +48,10 @@ dispatcher.get('https://www.okx.com').intercept({path:/^\/api\/v5\/(public|marke
  .reply(200,o=>{
  const url=new URL(o.path,'https://www.okx.com')
  const stamp=String(Date.now()),instId=url.searchParams.get('instId')
- if(instId!=='ETH-USDT-SWAP')throw Error('unexpected OKX fixture')
+ if(instId!=='ETH-USDT-SWAP'&&instId!=='ETH-USDT')throw Error('unexpected OKX fixture')
  const row={ts:stamp,instId}
  const data={
- 'public/instruments':{...row,instType:'SWAP',ctType:'linear',state:'live',settleCcy:'USDT',ctValCcy:'ETH',ctVal:'0.1',lotSz:'0.01',minSz:'0.01',tickSz:'0.01',lever:'25'},
+ 'public/instruments':instId==='ETH-USDT'?{...row,instType:'SPOT',baseCcy:'ETH',quoteCcy:'USDT',state:'live',lotSz:'0.00001',minSz:'0.0001',tickSz:'0.01'}:{...row,instType:'SWAP',ctType:'linear',state:'live',settleCcy:'USDT',ctValCcy:'ETH',ctVal:'0.1',lotSz:'0.01',minSz:'0.01',tickSz:'0.01',lever:'25'},
  'market/ticker':{...row,last:'2500',open24h:'2400',volCcy24h:'5'},
  'public/mark-price':{...row,markPx:'2500'},'public/open-interest':{...row,oiCcy:'8',oi:'80'},
  'public/funding-rate':{...row,fundingTime:stamp,nextFundingTime:String(+stamp+28800000),fundingRate:'0.0001'},

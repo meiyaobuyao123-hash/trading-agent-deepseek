@@ -82,6 +82,23 @@ export async function watch({launch,probe,restore,timeout=120000}){
  await restore()
  return false
 }
+// Only completed private updater snapshots belong to this retention policy.
+export function archiveOlder(parent,trash){
+ const snapshots=fs.readdirSync(parent).flatMap(name=>{
+  if(!/^com\.wenruiwei\.tradingagent\.deepseek\.update-\d{13}-\d+$/.test(name))return []
+  const dir=path.join(parent,name)
+  try{
+   owned(dir)
+   for(const item of ['before','previous.app'])if(!fs.lstatSync(path.join(dir,item)).isDirectory())return []
+   if(!fs.lstatSync(dir+'/accepted').isFile())return []
+   return [name]
+  }catch{return []}
+ }).sort().reverse()
+ for(const name of snapshots.slice(3)){
+  const dest=path.join(trash,name)
+  if(!fs.existsSync(dest))fs.renameSync(path.join(parent,name),dest)
+ }
+}
 async function main(){
  process.umask(0o077)
  const [parent,v,old,sha,size]=process.argv.slice(2)
@@ -133,7 +150,14 @@ async function main(){
     reopen()
    }
   })
-  if(ok)fs.renameSync(flag,work+'/accepted')
+  if(ok){
+   fs.renameSync(flag,work+'/accepted')
+   try{
+    const trash=path.join(process.env.HOME,'.Trash')
+    owned(trash)
+    archiveOlder(path.dirname(work),trash)
+   }catch{fs.writeFileSync(work+'/retention-pending','历史更新快照未移入废纸篓，请检查权限')}
+  }
   fs.writeFileSync(work+'/result',ok?'更新成功':'已退回')
  }catch(e){if(!swapped&&fs.existsSync(app))reopen();throw e}
 }

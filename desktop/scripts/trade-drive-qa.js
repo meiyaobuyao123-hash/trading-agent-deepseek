@@ -38,6 +38,7 @@
    }
    const e=all('[contenteditable=true], textarea')[0];if(!e){report(47);return}
    const programs={
+    29:'中性网格，本金 300，范围 2400 到 2600，6 格，上方止损 2700，下方止损 2300',
     23:'定投每次 35，每隔 2 小时一次，共 4 次，止损 2300',
     24:'做多网格，本金 300，范围 2400 到 2600，10 格，下方止损 2300',
     25:'做多补仓，首笔 35，每跌 1% 补仓 35，最多加 2 次，止盈 5%，止损 2300',
@@ -45,7 +46,7 @@
     27:'已经持仓，按 2% 回撤移动止损',
     28:'条件开多，ETH 价格高于 2400，金额 40，最多 3 次，止损 2300'
    }
-   const text=funds?'模拟验收'+action+(action===20?' 申购 000001 共15元':' 赎回 000001 共15份'):programs[action]?'模拟验收'+action+' '+name+' ETH 永续，1 倍，'+programs[action]+(venue==='hyperliquid'?' USDC':' USDT'):'模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20&&!multi?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
+   const text=funds?'模拟验收'+action+(action===20?' 申购 000001 共15元':' 赎回 000001 共15份'):programs[action]?'模拟验收'+action+' '+name+(spot?' ETH 现货，':' ETH 永续，1 倍，')+programs[action]+(venue==='hyperliquid'?' USDC':' USDT'):'模拟验收'+action+' '+name+(spot?' ETH 现货，用 35 USDT 买入，':' ETH 永续，用 35 USDT 本金，1 倍杠杆做多，').replace('USDT',venue==='hyperliquid'?'USDC':'USDT')+(action===20&&!multi?'挂限价 2450':'现在市价买入，止盈 2600')+'，止损 2400。'
    e.focus()
    if(e.nodeName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(e,text);e.dispatchEvent(new Event('input',{bubbles:true}))}
    else{document.execCommand('selectAll',false);document.execCommand('insertText',false,text)}
@@ -193,7 +194,10 @@
  }else if([36,45,48].includes(action)){
    diagnose(all('dialog.decision33[open]').length?19:get('停用平台模拟')?20:get('删除平台模拟凭证')?21:all('#pref-交易 [role=alert]').length?22:all('.onboard15').length?23:24)
  }else if([11,12].includes(action)){
-   diagnose(!all('.trade15-card').length?6:msg.includes('止损')?7:8)
+   const note=all('.trade15-card [role=status]').map(e=>e.textContent).join(' ')
+   const causes=['限额','不足','最低','止损','报价','行情','金额','超出','不支持','草稿','参数','确认','网格','超时','平台','重试','失败','交易','无效','拒绝']
+   const cause=causes.findIndex(s=>note.includes(s))
+   diagnose(!all('.trade15-card').length?6:msg.includes('止损')?7:!all('.trade15-card .band15.live').length?8:cause>=0?30+cause:note.trim()?50:51)
  }else if(action>2)diagnose(all('.trade15 [role=alert]').length?9:10)
  if(run()){
   document.documentElement.dataset.gateDone=action

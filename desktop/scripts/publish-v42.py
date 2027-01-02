@@ -97,6 +97,15 @@ def check_public(m,f):
     d=json.load(r);require(d['version']==m['version'] and d['hash']==m['sha'] and d['notes']==m['notes'],'公开信息不一致')
    else:
     with f.open('rb') as src:require(r.status==206 and r.read(4096)==src.read(4096),'公开下载内容不一致')
+def wait_ready():
+ for _ in range(48):
+  st=remote('status')
+  if not st['watch']:
+   require(st['alive'],'官网未运行，暂不发布')
+   return st
+  print('官网正在切换并观察，保持签名等待发布。',flush=True)
+  time.sleep(10)
+ raise TimeoutError('请稍后检查官网部署状态')
 def main():
  require(__debug__,'禁止忽略断言')
  os.chdir(root);os.umask(0o077)
@@ -106,7 +115,7 @@ def main():
  scan(m,f)
  if sys.argv[1:]==['--check']:return
  require(not sys.argv[1:],'请直接运行，不附加参数')
- st=remote('status');prev=st['release']
+ st=wait_ready();prev=st['release']
  if prev and versions(prev['version'])>=versions(v):
   require(prev['version']==v and prev['sha']==m['sha'],'不允许覆盖或退回已发布版本')
  else:
@@ -117,7 +126,9 @@ def main():
   require(all(obj[k]==m[k] for k in ('version','size','sha','notes')),'签发内容不符')
   require(obj['mode']=='confirmed' or st['preSale'] is True,'需要本人确认发布')
   print('签名完成，准备续传。',flush=True)
+  require(obj['mode']=='confirmed' or wait_ready()['preSale'] is True,'需要本人确认发布')
   upload(f,m)
+  wait_ready()
   result=remote('publish',signed)
   require(result['published']==v and result['sha']==m['sha'],'发布失败')
  check_public(m,f)
